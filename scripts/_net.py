@@ -12,12 +12,12 @@ import socket
 # The lab LAN. The ONE place a 192.168.25.x literal may appear in Python
 # (tests/test_lan_identity_single_source.py enforces it).
 LAN_SUBNET = "192.168.25.0/24"
-# The static address every U-Boot flow gives the box (`setenv ipaddr`). Not a
-# lease: Linux-side addresses come from _box.locate(), never a literal.
-UNVR_IPADDR = "192.168.25.140"
-# Static 1G (enp0s1) address the TrueNAS maint initramfs gives itself for netconsole: no
-# DHCP there. Same as woomera-enp0s1's reservation (awto-dan docs/network/ip-registry.toml).
+# Static 1G (enp0s1) address: woomera-enp0s1's reservation (awto-dan docs/network/ip-registry.toml).
+# Used by the TrueNAS maint initramfs (no DHCP there) and every U-Boot flow.
 MAINT_1G_IPADDR = "192.168.25.40"
+# The address every U-Boot flow gives the box (`setenv ipaddr`): the 1G port's registry
+# address (U-Boot 10G TX is broken, #253). Not a lease; the old .140 was inside the DHCP pool.
+UNVR_IPADDR = MAINT_1G_IPADDR
 # woomera's address per port, from awto-dan docs/network/ip-registry.toml (block .40-.47).
 # Static on the box (NetworkManager) + DHCP reservation. Keyed by Linux iface name.
 WOOMERA_NIC_IPS = {
