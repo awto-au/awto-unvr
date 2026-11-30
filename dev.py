@@ -1356,6 +1356,15 @@ def cmd_stock_boot_prep(extra: list[str]) -> int:
 
 
 @command(
+    "persistent I/O tuning on woomera: AHCI/xHCI IRQ spread + rx-usecs, best practice (scripts/io-tune.py, #386)",
+    args="install | status",
+    kind="action",
+)
+def cmd_io_tune(extra: list[str]) -> int:
+    return _run_script("scripts/io-tune.py", extra)
+
+
+@command(
     "install the on-box stock benchmark + SysRq-b reset into the stock-boot Seagate rootfs "
     "(scripts/stock-bench-install.py, #381)",
     kind="action",
