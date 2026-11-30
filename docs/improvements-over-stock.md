@@ -61,7 +61,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 | All 8 AHCI ports probed (4 per controller); port mask no longer in default bootargs | `same` (stock implements all 8) | #377, verified 2026-11-28: 4 populated ports 6.0 Gbps, 4 empty link down, no boot-time cost |
 | AHCI IRQ vectors spread over CPUs 0-3, xHCI pinned to CPU 1, applied every boot (`./dev.py io-tune`) | `differs` (all vectors on CPU0; no irqbalance on the box) | Best practice (spread interrupt load across cores), kept regardless of benchmark gain (Dan 2026-11-30). #386 |
 | Jumbo MTU 9000 | not set | Deliberately off: needs every peer and switch port at 9000. #386 |
-| Fans follow drive temperature (on at 60 C, off at 55 C) and SoC (on 80 C, off 50 C) | NM | `scripts/unvr-fand.py`, #373 |
+| Fans follow drive temperature (on at 60 C, off at 59 C) and SoC (on 80 C, off 50 C) | NM | `scripts/unvr-fand.py`, #373 |
 | SoC die temperature (al_thermal) with the critical trip working | `differs` (the 105 C trip cannot fire in the imported fork; vendor returns `1000*temp`) | #279 (our regression, fixed 92077bb), #294 vendor `ever_valid` latch fixed e17bb76 |
 | Btrfs RAID1 mirror, bees dedupe, per-file SHA-256 xattr cache | new capability | #372, #373, #378 |
 | White logo LED on at power-up, blue = disk activity | NM | #123 |

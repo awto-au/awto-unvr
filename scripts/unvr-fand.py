@@ -19,7 +19,7 @@ from pathlib import Path
 
 OFF_PWM, MAX_PWM = 0, 255
 SOC_ON_C, SOC_OFF_C = 80, 50  # stock-era thresholds (7674ee4); hysteresis stops hunting
-DRIVE_ON_C, DRIVE_OFF_C = 60, 55  # Dan 2026-11-19: on 60, off 55
+DRIVE_ON_C, DRIVE_OFF_C = 60, 59  # Dan 2026-11-19: on 60; off 55 -> 59 on 2026-11-30 (drives held fans on)
 
 # 10 s: SoC thermal mass is seconds-minutes; drive reads are cheap
 POLL_S = 10
