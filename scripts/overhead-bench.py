@@ -518,11 +518,43 @@ def main() -> None:
     r.add_argument("--secs", type=int, default=15)
     r.add_argument("--perf", action="store_true")
     sub.add_parser("knobs")
+    m = sub.add_parser(
+        "median",
+        help="median [min-max] per rep-group; PREFIX is a regex on the run name",
+    )
+    m.add_argument("prefix", nargs="?", default="")
     t = sub.add_parser(
         "table", help="one line per bench-history/overhead-<stamp>-*.json from today"
     )
     t.add_argument("pattern", nargs="?", default="")
     a = ap.parse_args()
+    if a.cmd == "median":
+        import re as _re
+        import statistics as st
+
+        groups: dict[str, list[dict]] = {}
+        for f in sorted((REPO / "bench-history").glob("overhead-*.json")):
+            r = json.loads(f.read_text())
+            if not _re.match(a.prefix, r["name"]):
+                continue
+            key = _re.sub(
+                r"\d+(?=-(rx|disks|combo|tx))", "#", r["name"]
+            )  # collapse rep index
+            groups.setdefault(key, []).append(r)
+        for key, rs in groups.items():
+
+            def col(fn):
+                v = [fn(r) for r in rs if fn(r) is not None]
+                return f"{st.median(v):.4g} [{min(v):.4g}-{max(v):.4g}]" if v else "-"
+
+            print(
+                f"{key:34} n={len(rs)} MB/s {col(lambda r: r['total_MBps'])} "
+                f"busy/400 {col(lambda r: r['diff']['busy_of_400'])} "
+                f"cpu-s/GB {col(lambda r: r.get('cpu_s_per_GB'))} "
+                f"irq/s {col(lambda r: r['diff']['irq_s_total'])} "
+                f"bg {col(lambda r: r['diff'].get('bg_noise_pct_of_400'))}"
+            )
+        return
     if a.cmd == "table":
         for f in sorted((REPO / "bench-history").glob("overhead-*.json")):
             r = json.loads(f.read_text())

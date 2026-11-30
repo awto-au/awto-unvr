@@ -1,0 +1,148 @@
+{
+ "name": "R-rxus250-3-rx4",
+ "loads": [
+  "net-rx4"
+ ],
+ "knobs": [
+  "rx-usecs=250"
+ ],
+ "secs": 15,
+ "stamp": "20261130-115501",
+ "diff": {
+  "dt_s": 15.37,
+  "bg_noise_pct_of_400": 24.3,
+  "busy_pct": {
+   "cpu": 6.4,
+   "cpu0": 1.4,
+   "cpu1": 8.1,
+   "cpu2": 4.0,
+   "cpu3": 12.1
+  },
+  "busy_of_400": 25.6,
+  "split_pct": {
+   "user": 0.4,
+   "nice": 2.1,
+   "sys": 3.7,
+   "idle": 72.0,
+   "iowait": 21.6,
+   "irq": 0.2,
+   "softirq": 0.1,
+   "steal": 0.0
+  },
+  "ctxt_s": 1034,
+  "irq_s_per_cpu": [
+   348,
+   173,
+   131,
+   303
+  ],
+  "irq_s_total": 954,
+  "irq_top": {
+   "11 GICv3 30 Level arch_timer": [
+    142,
+    171,
+    126,
+    302
+   ],
+   "37 ALPINE-PCI-MSIX-0000:00:09.0 5 Edge ahci-al": [
+    125,
+    0,
+    0,
+    0
+   ],
+   "15 GICv3 53 Level fd880000.i2c": [
+    47,
+    0,
+    0,
+    0
+   ],
+   "35 ALPINE-PCI-MSIX-0000:00:09.0 3 Edge ahci-al": [
+    24,
+    0,
+    0,
+    0
+   ],
+   "58 ALPINE-PCI-MSIX-0000:00:02.0 3 Edge al-eth-rx-comp-0@pci:0000:00:02.0": [
+    5,
+    0,
+    0,
+    0
+   ],
+   "42 ALPINE-PCI-MSIX-0000:00:08.0 5 Edge ahci-al": [
+    4,
+    0,
+    0,
+    0
+   ],
+   "64 ALPINE-PCI-MSIX-0000:00:02.0 9 Edge al-eth-tx-comp-2@pci:0000:00:02.0": [
+    0,
+    0,
+    3,
+    0
+   ],
+   "60 ALPINE-PCI-MSIX-0000:00:02.0 5 Edge al-eth-rx-comp-2@pci:0000:00:02.0": [
+    0,
+    0,
+    2,
+    0
+   ],
+   "61 ALPINE-PCI-MSIX-0000:00:02.0 6 Edge al-eth-rx-comp-3@pci:0000:00:02.0": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "63 ALPINE-PCI-MSIX-0000:00:02.0 8 Edge al-eth-tx-comp-1@pci:0000:00:02.0": [
+    0,
+    1,
+    0,
+    0
+   ],
+   "40 ALPINE-PCI-MSIX-0000:00:08.0 3 Edge ahci-al": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "59 ALPINE-PCI-MSIX-0000:00:02.0 4 Edge al-eth-rx-comp-1@pci:0000:00:02.0": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  "softirq_s_per_cpu": {
+   "TIMER": [
+    35,
+    20,
+    21,
+    45
+   ],
+   "BLOCK": [
+    153,
+    0,
+    0,
+    0
+   ],
+   "SCHED": [
+    139,
+    53,
+    51,
+    117
+   ],
+   "RCU": [
+    23,
+    23,
+    19,
+    21
+   ]
+  },
+  "net_rx_MBps": 0.0,
+  "net_tx_MBps": 0.0,
+  "disk_MBps": {
+   "sdd": 2.1
+  }
+ },
+ "total_MBps": 2.1,
+ "cpu_s_per_GB": 6.19
+}

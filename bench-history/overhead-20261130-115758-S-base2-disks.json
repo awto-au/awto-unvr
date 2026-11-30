@@ -1,0 +1,159 @@
+{
+ "name": "S-base2-disks",
+ "loads": [
+  "sata",
+  "hdd",
+  "usb"
+ ],
+ "knobs": [],
+ "secs": 15,
+ "stamp": "20261130-115758",
+ "diff": {
+  "dt_s": 15.69,
+  "bg_noise_pct_of_400": 1.5,
+  "busy_pct": {
+   "cpu": 12.0,
+   "cpu0": 25.5,
+   "cpu1": 7.2,
+   "cpu2": 7.7,
+   "cpu3": 7.3
+  },
+  "busy_of_400": 48.0,
+  "split_pct": {
+   "user": 0.5,
+   "nice": 0.1,
+   "sys": 5.9,
+   "idle": 22.4,
+   "iowait": 65.7,
+   "irq": 1.8,
+   "softirq": 3.7,
+   "steal": 0.0
+  },
+  "ctxt_s": 11631,
+  "irq_s_per_cpu": [
+   5151,
+   847,
+   880,
+   869
+  ],
+  "irq_s_total": 7748,
+  "irq_top": {
+   "11 GICv3 30 Level arch_timer": [
+    1007,
+    844,
+    880,
+    869
+   ],
+   "25 ALPINE-PCI-MSIX-0001:01:00.0 0 Edge xhci_hcd": [
+    2356,
+    0,
+    0,
+    0
+   ],
+   "42 ALPINE-PCI-MSIX-0000:00:08.0 5 Edge ahci-al": [
+    794,
+    0,
+    0,
+    0
+   ],
+   "37 ALPINE-PCI-MSIX-0000:00:09.0 5 Edge ahci-al": [
+    484,
+    0,
+    0,
+    0
+   ],
+   "35 ALPINE-PCI-MSIX-0000:00:09.0 3 Edge ahci-al": [
+    453,
+    0,
+    0,
+    0
+   ],
+   "15 GICv3 53 Level fd880000.i2c": [
+    51,
+    0,
+    0,
+    0
+   ],
+   "58 ALPINE-PCI-MSIX-0000:00:02.0 3 Edge al-eth-rx-comp-0@pci:0000:00:02.0": [
+    5,
+    0,
+    0,
+    0
+   ],
+   "63 ALPINE-PCI-MSIX-0000:00:02.0 8 Edge al-eth-tx-comp-1@pci:0000:00:02.0": [
+    0,
+    3,
+    0,
+    0
+   ],
+   "59 ALPINE-PCI-MSIX-0000:00:02.0 4 Edge al-eth-rx-comp-1@pci:0000:00:02.0": [
+    0,
+    1,
+    0,
+    0
+   ],
+   "40 ALPINE-PCI-MSIX-0000:00:08.0 3 Edge ahci-al": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "60 ALPINE-PCI-MSIX-0000:00:02.0 5 Edge al-eth-rx-comp-2@pci:0000:00:02.0": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "61 ALPINE-PCI-MSIX-0000:00:02.0 6 Edge al-eth-rx-comp-3@pci:0000:00:02.0": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  "softirq_s_per_cpu": {
+   "TIMER": [
+    126,
+    74,
+    83,
+    79
+   ],
+   "BLOCK": [
+    2384,
+    0,
+    0,
+    0
+   ],
+   "TASKLET": [
+    2066,
+    0,
+    0,
+    0
+   ],
+   "SCHED": [
+    225,
+    212,
+    135,
+    118
+   ],
+   "RCU": [
+    456,
+    369,
+    359,
+    366
+   ]
+  },
+  "net_rx_MBps": 0.0,
+  "net_tx_MBps": 0.0,
+  "disk_MBps": {
+   "sda": 235.4,
+   "sdb": 142.0,
+   "sdd": 252.6,
+   "sdc": 152.2,
+   "sdf": 138.0,
+   "sdg": 548.0
+  }
+ },
+ "total_MBps": 1468.2,
+ "cpu_s_per_GB": 0.32
+}
