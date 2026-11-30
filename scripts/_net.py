@@ -27,6 +27,9 @@ WOOMERA_NIC_IPS = {
     "enP1p1s0u1u3": "192.168.25.43",  # USB NIC 3
 }
 WOOMERA_DATA_IP = WOOMERA_NIC_IPS["enp0s2"]
+# House NAS `truenas` (registry): API host and its 10G port.
+TRUENAS_IP = "192.168.25.64"
+TRUENAS_10G_IP = "192.168.25.71"
 LAN_GATEWAY = "192.168.25.254"  # ER605; also DNS (registry rules)
 
 

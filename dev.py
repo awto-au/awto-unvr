@@ -1250,7 +1250,7 @@ def cmd_truenas_config(extra: list[str]) -> int:
 
 
 @command(
-    "house NAS truenas (192.168.25.64): pools/disks/alerts/shares/upgrade via WebSocket API "
+    "house NAS truenas (_net.TRUENAS_IP): pools/disks/alerts/shares/upgrade via WebSocket API "
     "(scripts/truenas.py, awto-terminal#69)",
     args="info|pools|disks|datasets|shares|network|alerts|apps|update-status|upgrade|call METHOD JSON",
     kind="action",
