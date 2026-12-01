@@ -78,12 +78,21 @@ def walk(mirror: str, needles: dict[bytes, int]) -> list[str]:
 
 
 def on_box(dev: str, mirror: str) -> int:
-    size = int(Path("/sys/class/block", os.path.basename(os.path.realpath(dev)), "size").read_text()) * 512
+    size = (
+        int(
+            Path(
+                "/sys/class/block", os.path.basename(os.path.realpath(dev)), "size"
+            ).read_text()
+        )
+        * 512
+    )
     needles: dict[bytes, int] = {}
     with open(dev, "rb") as f:
         print("magics:", scan_magics(f, size) or "none")
         w, nz, j = sample(f, size, needles)
-    print(f"sampled {w} x 1 MiB: {nz} non-zero, {j} Exif JPEG headers; {len(needles)} needles")
+    print(
+        f"sampled {w} x 1 MiB: {nz} non-zero, {j} Exif JPEG headers; {len(needles)} needles"
+    )
     print("mirror matches:", walk(mirror, needles) or "none")
     return 0
 
@@ -95,9 +104,16 @@ def main() -> int:
     sys.path.insert(0, str(here.parent))
     from _net import WOOMERA_DATA_IP
 
-    subprocess.run(["scp", "-q", str(here), f"root@{WOOMERA_DATA_IP}:/root/disk-photo-probe.py"], check=True)
+    subprocess.run(
+        ["scp", "-q", str(here), f"root@{WOOMERA_DATA_IP}:/root/disk-photo-probe.py"],
+        check=True,
+    )
     return subprocess.run(
-        ["ssh", f"root@{WOOMERA_DATA_IP}", f"python3 /root/disk-photo-probe.py {DEV_DEFAULT} {MIRROR_DEFAULT}"]
+        [
+            "ssh",
+            f"root@{WOOMERA_DATA_IP}",
+            f"python3 /root/disk-photo-probe.py {DEV_DEFAULT} {MIRROR_DEFAULT}",
+        ]
     ).returncode
 
 
