@@ -1,0 +1,74 @@
+{
+ "disks": [
+  {
+   "serial": "173818E360CB",
+   "dev": "/dev/sdb",
+   "lsblk": "sdb   173818E360CB    MK000480GWEZH           usb",
+   "usb": [
+    "usb2/2-1/2-1.4/2-1.4.1/2-1.4.1:1.0/host8/target8:0:0/8:0:0:0",
+    "uas",
+    "5000"
+   ]
+  }
+ ],
+ "alone": {
+  "173818E360CB": {
+   "seqw1M_qd32": {
+    "bw_MBps": 325.0,
+    "iops": 325,
+    "lat_us_mean": 94828.2
+   },
+   "seqw1M_qd8": {
+    "bw_MBps": 327.7,
+    "iops": 328,
+    "lat_us_mean": 23730.8
+   },
+   "seqw1M_qd1": {
+    "bw_MBps": 276.8,
+    "iops": 277,
+    "lat_us_mean": 3014.0
+   },
+   "seqw128k_qd32": {
+    "bw_MBps": 315.4,
+    "iops": 2523,
+    "lat_us_mean": 12293.0
+   },
+   "seqw1M_qd32_60s": {
+    "bw_MBps": 327.4,
+    "iops": 327,
+    "lat_us_mean": 94637.9
+   },
+   "randw4k_qd32": {
+    "bw_MBps": 89.5,
+    "iops": 22903,
+    "lat_us_mean": 1356.0
+   },
+   "randw4k_qd1": {
+    "bw_MBps": 27.7,
+    "iops": 7079,
+    "lat_us_mean": 98.8
+   },
+   "mix4k_70r30w_qd32": {
+    "bw_MBps": 88.2,
+    "iops": 22587,
+    "lat_us_mean": 1491.0
+   },
+   "seqr1M_qd32": {
+    "bw_MBps": 406.2,
+    "iops": 406,
+    "lat_us_mean": 76252.5
+   },
+   "randr4k_qd32": {
+    "bw_MBps": 104.6,
+    "iops": 26766,
+    "lat_us_mean": 1167.9
+   },
+   "randr4k_qd1": {
+    "bw_MBps": 16.6,
+    "iops": 4248,
+    "lat_us_mean": 188.8
+   }
+  }
+ },
+ "together": {}
+}

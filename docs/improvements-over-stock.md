@@ -53,6 +53,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 |---|---|---|
 | `pci=pcie_bus_perf`: xHCI link payload 128 -> 256 B | `same` (stock cmdline `pci=pcie_bus_perf`, docs/hw-reference/20260816-104601/live.dts:14): parity, not an improvement; restored after our bootargs omitted it | #384, 2026-11-28 (3 USB SSDs behind one hub, read-only fio 1M QD32): each 355-372 -> 407-412 MB/s, total 373 -> 413 MB/s (+11 %) |
 | UAS on both SSD bridges (JMicron, ASMedia) at 5 Gbps | NM | #384: both enumerate 5000M driver `uas` |
+| `queue/rotational=0` for SSDs behind USB bridges: udev rule `61-awto-nonrot.rules` from the drive's IDENTIFY rotation rate (`./dev.py io-tune`) | NM | Best practice, kept regardless of benchmark gain: the JMicron bridge omits SCSI VPD B1, so sd reports every SSD as rotating (bfq idling, rotating-disk paths). Write sweep on the Micron (2026-12-02, 22 settings) was flat at ~327 MB/s, bench-history/usb-perf-sweep-*.json |
 
 ## Storage, thermal, power
 | Change | Stock | Evidence / effect |

@@ -10,6 +10,7 @@
 - Dan 2026-11-30: these are correctness/best practice; the ledger row states the reason, not a delta.
 - rx-usecs 128 on the al_eth ports: interrupt coalescing instead of one IRQ per packet.
 - AHCI vectors round-robin over CPUs 0-3, second controller offset 1 (default: all effectively on CPU0); xHCI pinned to CPU 1.
+- udev rule 61-awto-nonrot.rules: queue/rotational=0 for any sd disk whose IDENTIFY says SSD (USB bridges without VPD B1 report rotating).
 - Not set: jumbo MTU (needs every peer and switch port at 9000; breaks the LAN otherwise).
 - Rows: docs/improvements-over-stock.md.
 """
@@ -25,6 +26,13 @@ NICS = ("enp0s1", "enp0s2")  # al_eth 1G, 10G
 RX_USECS = 128
 XHCI_CPU = 1
 UNIT = "awto-io-tune.service"
+RULE = "/etc/udev/rules.d/61-awto-nonrot.rules"
+# Some USB bridges omit SCSI VPD page B1, so sd leaves every SSD behind them rotational=1 (bfq idling, no SSD paths).
+# The drive's own IDENTIFY rotation rate reaches udev as ID_ATA_ROTATION_RATE_RPM (60-persistent-storage.rules runs first).
+RULE_TEXT = (
+    'ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd*[!0-9]", '
+    'ENV{ID_ATA_ROTATION_RATE_RPM}=="0", ATTR{queue/rotational}="0"\n'
+)
 DEST = "/usr/local/sbin/awto-io-tune.py"
 UNIT_TEXT = f"""[Unit]
 Description=awto I/O tuning: IRQ spread + rx coalescing (#386)
@@ -95,13 +103,21 @@ def install() -> int:
         ],
         input=UNIT_TEXT,
     )
-    return r.returncode
+    r2 = box(
+        [
+            f"cat > {RULE}; udevadm control --reload; "
+            "udevadm trigger --action=change --subsystem-match=block"
+        ],
+        input=RULE_TEXT,
+    )
+    return r.returncode or r2.returncode
 
 
 def status() -> int:
     return box(
         [
             "for n in enp0s1 enp0s2; do echo $n $(ethtool -c $n | grep '^rx-usecs:'); done; "
+            "lsblk -d -o NAME,ROTA,TRAN,MODEL | grep -v zram; "
             "for i in $(grep -E 'ALPINE-PCI-MSIX-000(0:00:0[89]|1:01:00)' /proc/interrupts | cut -d: -f1); do "
             "echo irq $i cpu $(cat /proc/irq/$i/smp_affinity_list) eff $(cat /proc/irq/$i/effective_affinity_list); done; "
             f"systemctl is-enabled {UNIT}"

@@ -8,6 +8,7 @@
 
 - Source is the Samsung root (`/`), not the mount points /srv/mirror, /srv/single.
 - Copy never deletes at the destination; verify is `rsync -an` (size + mtime), nothing written.
+- Verify ignores user.sha256* xattrs: file-hash-cache.py (#378) adds them to the copied files.
 - Log: tmp/logs/srv-to-mirror.log (full stream).
 """
 
@@ -72,7 +73,7 @@ def main() -> int:
         if rc:
             return rc
     rc = stream(
-        f"rsync -anHAX --itemize-changes {srcs} {DEST}/ | head -50; echo verify-done"
+        f"rsync -anHAX --itemize-changes -f'-x user.sha256*' {srcs} {DEST}/ | head -50; echo verify-done"
     )
     log(f"verify rc={rc} (lines above = differences; none = identical by size+mtime)")
     return rc

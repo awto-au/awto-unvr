@@ -9,11 +9,15 @@
 - fio --readonly --direct=1 on the whole device: nothing is written. Results -> bench-history/usb-perf-<stamp>.json.
 - `sweep [--knobs a,b+c] SERIAL...`: one runtime knob at a time (KNOBS), alone + together, mpstat per CPU; sysfs originals restored after each.
 - Also reports bus speed, driver (uas vs usb-storage) and USB hub path per disk.
+- `--write` (any mode): write + mixed tests on the first 16G, DESTROYS the disk. Refused unless every serial passes
+  usb-ssd.py's guard (scripts/usb-ssd-devices.json allow-list, not mounted, size). Rebuild with `./dev.py usb-ssd prepare --go`.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import re
 import subprocess
 import sys
 import time
@@ -32,6 +36,54 @@ TESTS = {
     "rand4k_qd32": "--rw=randread --bs=4k --iodepth=32",
     "rand4k_qd1": "--rw=randread --bs=4k --iodepth=1",
 }
+# --write mode (guarded to usb-ssd-devices.json disks): destroys the disk's contents, bounded to the first 16G.
+# First entry is the sweep's base test. 60 s sequential-write run shows a slow-down once the SSD's fast cache fills.
+WRITE = False
+_W = "--size=16G"
+TESTS_WRITE = {
+    "seqw1M_qd32": f"--rw=write --bs=1M --iodepth=32 {_W}",
+    "seqw1M_qd8": f"--rw=write --bs=1M --iodepth=8 {_W}",
+    "seqw1M_qd1": f"--rw=write --bs=1M --iodepth=1 {_W}",
+    "seqw128k_qd32": f"--rw=write --bs=128k --iodepth=32 {_W}",
+    "seqw1M_qd32_60s": f"--rw=write --bs=1M --iodepth=32 --runtime=60 {_W}",
+    "randw4k_qd32": f"--rw=randwrite --bs=4k --iodepth=32 {_W}",
+    "randw4k_qd1": f"--rw=randwrite --bs=4k --iodepth=1 {_W}",
+    "mix4k_70r30w_qd32": f"--rw=randrw --rwmixread=70 --bs=4k --iodepth=32 {_W}",
+    "seqr1M_qd32": f"--rw=read --bs=1M --iodepth=32 {_W}",
+    "randr4k_qd32": f"--rw=randread --bs=4k --iodepth=32 {_W}",
+    "randr4k_qd1": f"--rw=randread --bs=4k --iodepth=1 {_W}",
+}
+
+
+def tests() -> dict:
+    return TESTS_WRITE if WRITE else TESTS
+
+
+def write_serials(argv: list[str]) -> list[str]:
+    """Disk serials in argv: everything except `sweep` and the `--knobs LIST` pair."""
+    skip = (
+        {argv.index("--knobs"), argv.index("--knobs") + 1}
+        if "--knobs" in argv
+        else set()
+    )
+    return [a for k, a in enumerate(argv) if a != "sweep" and k not in skip]
+
+
+def guard_write(serials: list[str]) -> None:
+    """Refuse --write unless every serial passes usb-ssd.py's guard (allow-list, not mounted, size)."""
+    if not serials:
+        raise SystemExit("--write refused: no disk serial given")
+    spec = importlib.util.spec_from_file_location("usb_ssd", HERE / "usb-ssd.py")
+    assert spec and spec.loader
+    us = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(us)
+    lsblk = json.loads(box(us.LSBLK))
+    dev = us.load_devices()
+    for s in serials:
+        d = next((x for x in us.disks_of(lsblk) if x.get("serial") == s), None)
+        errs = ["serial not found"] if d is None else us.check_target(d, dev)
+        if errs:
+            raise SystemExit(f"--write refused for {s}: {'; '.join(errs)}")
 
 
 def box(cmd: str, timeout: int = SSH_TIMEOUT_S) -> str:
@@ -59,22 +111,33 @@ def resolve(serial: str) -> dict:
     return {"serial": serial, "dev": f"/dev/{name}", "lsblk": out.strip(), "usb": info}
 
 
+def stats(jb: dict) -> dict:
+    """bw/iops summed over read+write; latency from the side doing more I/O."""
+    r, w = jb["read"], jb["write"]
+    dom = w if w["iops"] > r["iops"] else r
+    return {
+        "bw_MBps": round((r["bw"] + w["bw"]) / 1024, 1),
+        "iops": round(r["iops"] + w["iops"]),
+        "lat_us_mean": round(dom["clat_ns"]["mean"] / 1000, 1),
+    }
+
+
+def ssh_budget(args: str) -> int:
+    """ssh timeout: base budget plus any per-test --runtime longer than RUNTIME_S."""
+    m = re.search(r"--runtime=(\d+)", args)
+    return SSH_TIMEOUT_S + max(0, int(m.group(1)) - RUNTIME_S if m else 0)
+
+
 def fio(devs: list[str], args: str) -> dict:
     jobs = " ".join(f"--name=j{i} --filename={d}" for i, d in enumerate(devs))
+    ro = "" if WRITE else "--readonly "
     cmd = (
-        f"fio --readonly --direct=1 --ioengine=libaio --runtime={RUNTIME_S} --time_based "
+        f"fio {ro}--direct=1 --ioengine=libaio --runtime={RUNTIME_S} --time_based "
         f"--group_reporting=0 --output-format=json {args} {jobs}"
     )
-    out = box(cmd)
+    out = box(cmd, ssh_budget(args))
     j = json.JSONDecoder().raw_decode(out[out.find("{") :])[0]
-    return {
-        jb["jobname"]: {
-            "bw_MBps": round(jb["read"]["bw"] / 1024, 1),
-            "iops": round(jb["read"]["iops"]),
-            "lat_us_mean": round(jb["read"]["clat_ns"]["mean"] / 1000, 1),
-        }
-        for jb in j["jobs"]
-    }
+    return {jb["jobname"]: stats(jb) for jb in j["jobs"]}
 
 
 # ---- sweep: one runtime knob at a time, originals recorded and restored (#384) ----
@@ -84,6 +147,8 @@ KNOBS = {
     "sched_none": {"blk": {"queue/scheduler": "none"}},
     "sched_mq-deadline": {"blk": {"queue/scheduler": "mq-deadline"}},
     "sched_kyber": {"blk": {"queue/scheduler": "kyber"}},
+    # the JMicron bridge reports these SSDs as rotating, so bfq/readahead treat them as HDDs
+    "rotational_0": {"blk": {"queue/rotational": "0"}},
     "nr_requests_256": {"blk": {"queue/scheduler": "none", "queue/nr_requests": "256"}},
     "rq_affinity_2": {"blk": {"queue/rq_affinity": "2"}},
     "nomerges_2": {"blk": {"queue/nomerges": "2"}},
@@ -128,13 +193,13 @@ def fio_cpu(devs: list[str], args: str) -> tuple[dict, str]:
     jobs = " ".join(f"--name=j{i} --filename={d}" for i, d in enumerate(devs))
     cmd = (
         "mpstat -P ALL 12 1 > /dev/shm/mp.txt & "
-        f"fio --readonly --direct=1 --ioengine=libaio --runtime={RUNTIME_S} --time_based "
+        f"fio {'' if WRITE else '--readonly '}--direct=1 --ioengine=libaio --runtime={RUNTIME_S} --time_based "
         f"--group_reporting=0 --output-format=json {args} {jobs}; wait; cat /dev/shm/mp.txt"
     )
-    out = box(cmd, SSH_TIMEOUT_S + 15)
+    out = box(cmd, ssh_budget(args) + 15)
     start = out.find("{")
     j, end = json.JSONDecoder().raw_decode(out[start:])
-    bw = {jb["jobname"]: round(jb["read"]["bw"] / 1024, 1) for jb in j["jobs"]}
+    bw = {jb["jobname"]: stats(jb)["bw_MBps"] for jb in j["jobs"]}
     return bw, mpstat_summary(out[start + end :])
 
 
@@ -155,7 +220,7 @@ def sweep(args: list[str]) -> int:
             spec["irq"] = k.get("irq", spec["irq"])
             spec["fio"] = f"{spec['fio']} {k.get('fio', '')}".strip()
         fa = spec["fio"]
-        fio_args = TESTS["seq1M_qd32"]
+        fio_args = next(iter(tests().values()))
         for opt in ("--iodepth", "--bs"):  # fio-side overrides replace the base option
             if opt in fa:
                 fio_args = " ".join(
@@ -200,9 +265,19 @@ def sweep(args: list[str]) -> int:
 
 
 def main() -> int:
-    if sys.argv[1:2] == ["sweep"]:
-        return sweep(sys.argv[2:])
-    serials = sys.argv[1:]
+    global WRITE
+    argv = sys.argv[1:]
+    if "--write" in argv:
+        argv.remove("--write")
+        serials = write_serials(argv)
+        guard_write(serials)
+        WRITE = True
+        log(
+            f"WRITE mode: {serials} passed the usb-ssd guard; contents will be destroyed"
+        )
+    if argv[:1] == ["sweep"]:
+        return sweep(argv[1:])
+    serials = argv
     if not serials:
         print(__doc__)
         return 2
@@ -211,14 +286,15 @@ def main() -> int:
     for d in disks:
         log(f"{d['serial']} {d['dev']}: {d['lsblk']} usb={d['usb']}")
         res["alone"][d["serial"]] = {}
-        for name, args in TESTS.items():
+        for name, args in tests().items():
             r = fio([d["dev"]], args)["j0"]
             res["alone"][d["serial"]][name] = r
             log(f"  alone {name}: {r}")
     if len(disks) > 1:
-        r = fio([d["dev"] for d in disks], TESTS["seq1M_qd32"])
+        base = next(iter(tests()))
+        r = fio([d["dev"] for d in disks], tests()[base])
         res["together"] = r
-        log(f"  together seq1M_qd32: {r}")
+        log(f"  together {base}: {r}")
     out = (
         HERE.parent
         / "bench-history"
