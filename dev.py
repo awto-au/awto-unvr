@@ -1365,6 +1365,16 @@ def cmd_io_tune(extra: list[str]) -> int:
 
 
 @command(
+    "copy /srv data off the Samsung root onto the btrfs mirror, then dry-run verify "
+    "(scripts/srv-to-mirror.py)",
+    args="[--verify]",
+    kind="action",
+)
+def cmd_srv_to_mirror(extra: list[str]) -> int:
+    return _run_script("scripts/srv-to-mirror.py", extra)
+
+
+@command(
     "install the on-box stock benchmark + SysRq-b reset into the stock-boot Seagate rootfs "
     "(scripts/stock-bench-install.py, #381)",
     kind="action",

@@ -6,8 +6,8 @@
   ./scripts/disk-serials.py             # run on the box over ssh, log to tmp/logs/disk-serials.log
   (on the box) disk-serials.py --local
 
-- Two tables by interface. SATA: disk + negotiated link speed.
-- USB: disk + bridge (vid:pid, name, serial, firmware = bcdDevice), USB speed, kernel driver (uas/usb-storage), port path.
+- One table, SATA disks first. LINK = SATA negotiated speed, or USB speed for USB disks.
+- USB rows add the adaptor: vid:pid, name, serial, firmware (bcdDevice), kernel driver (uas/usb-storage), port path.
 - Device letters shift with probe order; the serial is the stable key (scripts/stock-bench.py keys on it).
 """
 

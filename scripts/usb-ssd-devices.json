@@ -14,6 +14,13 @@
       "serial": null,
       "serial_required": true,
       "max_bytes": 300000000000
+    },
+    {
+      "label": "MK000480GWEZH 480 GB SSD (HPE-class) behind JMicron 152d:a580, 2026-12-02",
+      "model_re": "MK000480GWEZH",
+      "serial": "173818E360CB",
+      "serial_required": true,
+      "max_bytes": 500000000000
     }
   ],
   "never_serials": [
