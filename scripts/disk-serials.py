@@ -83,38 +83,40 @@ def local() -> int:
             check=True,
         ).stdout
     )["blockdevices"]
-    disk_cols = ["DEV", "SIZE", "MODEL", "SERIAL", "FW"]
-    sata = [[*disk_cols, "LINK"]]
-    usb = [
+    rows = [
         [
-            *disk_cols,
-            "BRIDGE",
-            "BRIDGE NAME",
-            "BRIDGE SERIAL",
-            "BRIDGE FW",
-            "USB SPEED",
+            "DEV",
+            "BUS",
+            "SIZE",
+            "MODEL",
+            "DISK SERIAL",
+            "DISK FW",
+            "LINK",
+            "ADAPTOR",
+            "ADAPTOR NAME",
+            "ADAPTOR SERIAL",
+            "ADAPTOR FW",
             "DRIVER",
             "PORT",
         ]
     ]
-    for d in sorted(disks, key=lambda x: x["name"]):
+    for d in sorted(disks, key=lambda x: (x["tran"] != "sata", x["name"])):
         if d["name"].startswith("zram"):
             continue
         row = [
             d["name"],
+            d["tran"] or "-",
             d["size"],
             (d["model"] or "").strip(),
             d["serial"] or "-",
             (d["rev"] or "-").strip(),
         ]
         if d["tran"] == "usb":
-            usb.append([*row, *usb_info(d["name"])])
+            vidpid, name, ser, fw, speed, drv, port = usb_info(d["name"])
+            rows.append([*row, speed, vidpid, name, ser, fw, drv, port])
         else:
-            sata.append([*row, sata_speed(d["name"])])
-    print("SATA")
-    table(sata)
-    print("USB")
-    table(usb)
+            rows.append([*row, sata_speed(d["name"]), "-", "-", "-", "-", "-", "-"])
+    table(rows)
     return 0
 
 
