@@ -1300,7 +1300,7 @@ def cmd_dedupe_schedule(extra: list[str]) -> int:
 @command(
     "lazy SHA-256 cache in user.* xattrs on woomera's data filesystems; install timers, status, get "
     "(scripts/file-hash-cache.py, #378)",
-    args="install|uninstall|status|get PATH",
+    args="install|uninstall|status|get PATH|request PATH [--wait S]",
     kind="action",
 )
 def cmd_file_hash(extra: list[str]) -> int:

@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Awto / Daniel Tyrrell
-"""Lazy SHA-256 cache in user.* xattrs on woomera's data filesystems (#378).
+"""Lazy SHA-256 cache in user.* xattrs on woomera's data filesystems (#378, #390).
 
   ./dev.py file-hash install|uninstall   # copy to the box, systemd timers per filesystem
-  ./dev.py file-hash status              # heartbeat + backlog per filesystem, flags a stalled pass
-  ./dev.py file-hash get PATH            # hash, age and staleness of one file (path on the box)
-  python3 file-hash-cache.py scan ROOT --name NAME [--budget-s N]   # on the box
+  ./dev.py file-hash status              # heartbeat + backlog per filesystem; exit 1 if suspects
+  ./dev.py file-hash get PATH            # state of one file (path on the box); exit 0 fresh 1 unhashed 2 stale 3 suspect
+  ./dev.py file-hash request PATH [--wait S]   # ask the box to rehash one file now
+  python3 file-hash-cache.py scan ROOT --name NAME [--budget-s N] [--window HH:MM-HH:MM|off] [--reverify-days N]
 
-- xattrs: user.sha256, user.sha256.mtime_ns, user.sha256.size (what was hashed), user.sha256.at (epoch s).
-- Stale = mtime or size differ from what was hashed. Fresh files cost one stat per pass.
-- Heartbeat /var/lib/awto-filehash/NAME.json: pass start/end, counts, backlog, oldest-unhashed age.
-- status flags a heartbeat older than STALL_FACTOR x the pass interval (daemon stopped or starved).
-- Files modified < SETTLE_S ago are skipped (still being written).
-- Passes stop at the time budget and resume next run.
+Schema, throttling, re-verify and request spool: docs/file-hash-cache.md.
 """
 
 from __future__ import annotations
@@ -22,9 +18,11 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,31 +41,81 @@ A_HASH = "user.sha256"
 A_MTIME = "user.sha256.mtime_ns"
 A_SIZE = "user.sha256.size"
 A_AT = "user.sha256.at"
+A_VERIFIED = "user.sha256.verified_at"
+A_SUSPECT = "user.sha256.suspect"
 SKIP_DIRS = {"#recycle", ".tools", ".snapshots"}
-# Writers close files within seconds; 60 s covers a slow SMB/NFS client flush.
-SETTLE_S = 60
+# Files being copied in must not be read back while written; 10 min covers a long copy of one file.
+SETTLE_S = 600
 CHUNK = 1 << 20
+# Pressure is checked every 32 MiB of reading (~0.3 s at 100 MB/s): fast enough to yield, cheap enough to ignore.
+GATE_BYTES = 32 << 20
+# PSI "some avg10" in %: >= 1 s of every 10 s with a task stalled on I/O means someone else is using the disks.
+# The scan's own stalls count too, so a lone scan settles at a low duty cycle; never slowing transfers wins.
+PSI_PAUSE_ABOVE = 10.0
+PSI_PATH = "/proc/pressure/io"
+# Kernel refreshes PSI averages every 2 s; polling faster reads the same number.
+PAUSE_POLL_S = 2.0
+DEFAULT_WINDOW = "22:00-07:00"  # assumption: Dan said "ten to seven"
+REVERIFY_DAYS = 90
+REVERIFY_CAND_MAX = 50000  # bounds memory; the oldest-verified files are kept
+SUSPECT_LIST_MAX = 50  # heartbeat list cap; the full set is in NAME.suspects.json
+RESULT_TTL_S = 86400  # a result unread after a day is abandoned
 STATE_DIR = Path("/var/lib/awto-filehash")
 FILESYSTEMS = {"mirror": "/srv/mirror", "single": "/srv/single"}
 # Timer fires 5 min after a pass ends; pass budget 10 min -> a healthy cycle is <= 15 min.
 BUDGET_S = 600
 TIMEOUT_S = 720  # 1.2 x budget: the last hashed file may overrun the budget
 INTERVAL_S = BUDGET_S + 300
+# Worst case for a request: a pass just started (<= TIMEOUT_S), then the 5 min gap, then the next pass serves it.
+WAIT_MAX_S = TIMEOUT_S + 300
+REQUEST_POLL_S = (
+    1.0  # result files appear whole (atomic rename); 1 s polling adds <= 1 s latency
+)
 STALL_FACTOR = 2  # heartbeat older than 2 cycles = not running
 BOX_COPY = "/usr/local/bin/file-hash-cache.py"
 UNIT = "awto-filehash@"
 
 
+class BudgetExpired(Exception):
+    """Pass budget ran out while paused or mid-file."""
+
+
+# xattr access is isolated here so tests can swap in a fake store.
+def xget(path: str, name: str) -> bytes | None:
+    try:
+        return os.getxattr(path, name, follow_symlinks=False)
+    except OSError:
+        return None
+
+
+def xset(path: str, name: str, value: bytes) -> None:
+    os.setxattr(path, name, value, follow_symlinks=False)
+
+
+def xdel(path: str, name: str) -> None:
+    try:
+        os.removexattr(path, name, follow_symlinks=False)
+    except OSError:
+        pass
+
+
 def read_attrs(path: str) -> dict | None:
     try:
-        return {
-            "sha256": os.getxattr(path, A_HASH, follow_symlinks=False).decode(),
-            "mtime_ns": int(os.getxattr(path, A_MTIME, follow_symlinks=False)),
-            "size": int(os.getxattr(path, A_SIZE, follow_symlinks=False)),
-            "at": int(os.getxattr(path, A_AT, follow_symlinks=False)),
+        attrs = {
+            "sha256": xget(path, A_HASH).decode(),
+            "mtime_ns": int(xget(path, A_MTIME)),
+            "size": int(xget(path, A_SIZE)),
+            "at": int(xget(path, A_AT)),
         }
-    except (OSError, ValueError):
+    except (AttributeError, ValueError, TypeError):
         return None
+    try:
+        attrs["verified_at"] = int(xget(path, A_VERIFIED))
+    except (ValueError, TypeError):
+        attrs["verified_at"] = attrs["at"]
+    sus = xget(path, A_SUSPECT)
+    attrs["suspect"] = sus.decode() if sus else None
+    return attrs
 
 
 def is_stale(st: os.stat_result, attrs: dict | None) -> bool:
@@ -78,11 +126,29 @@ def is_stale(st: os.stat_result, attrs: dict | None) -> bool:
     )
 
 
-def hash_file(path: str) -> str:
+def file_state(st: os.stat_result, attrs: dict | None) -> str:
+    if attrs is None:
+        return "unhashed"
+    if is_stale(st, attrs):
+        return "stale"
+    return "suspect" if attrs["suspect"] else "fresh"
+
+
+def hash_file(path: str, gate=None) -> str:
+    """SHA-256 of path; gate() is called before the first chunk and every GATE_BYTES."""
     h = hashlib.sha256()
+    done = 0
+    next_gate = 0
     with open(path, "rb") as f:
-        while chunk := f.read(CHUNK):
+        while True:
+            if gate is not None and done >= next_gate:
+                gate()
+                next_gate = done + GATE_BYTES
+            chunk = f.read(CHUNK)
+            if not chunk:
+                break
             h.update(chunk)
+            done += len(chunk)
     return h.hexdigest()
 
 
@@ -92,8 +158,92 @@ def write_attrs(path: str, digest: str, st: os.stat_result, now: float) -> None:
         (A_MTIME, str(st.st_mtime_ns)),
         (A_SIZE, str(st.st_size)),
         (A_AT, str(int(now))),
+        (A_VERIFIED, str(int(now))),
     ):
-        os.setxattr(path, k, v.encode(), follow_symlinks=False)
+        xset(path, k, v.encode())
+    xdel(path, A_SUSPECT)
+
+
+def read_pressure(path: str = PSI_PATH) -> float:
+    """PSI 'some avg10' in %; 0.0 when PSI is unavailable (no back-off possible)."""
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith("some "):
+                    for field in line.split():
+                        if field.startswith("avg10="):
+                            return float(field[6:])
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def parse_window(text: str):
+    """'HH:MM-HH:MM' -> (start_min, end_min) of local day; 'off' -> None."""
+    if text == "off":
+        return None
+    try:
+        a, b = text.split("-")
+        out = []
+        for part in (a, b):
+            h, m = part.split(":")
+            h, m = int(h), int(m)
+            if not (0 <= h < 24 and 0 <= m < 60):
+                raise ValueError
+            out.append(h * 60 + m)
+        return (out[0], out[1])
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"bad window {text!r}, want HH:MM-HH:MM or off"
+        )
+
+
+def in_window(window, lt: time.struct_time) -> bool:
+    if window is None:
+        return True
+    start, end = window
+    now = lt.tm_hour * 60 + lt.tm_min
+    if start == end:
+        return True
+    if start < end:
+        return start <= now < end
+    return now >= start or now < end  # wraps midnight
+
+
+def window_text(window) -> str:
+    if window is None:
+        return "off"
+    return "%02d:%02d-%02d:%02d" % (
+        window[0] // 60,
+        window[0] % 60,
+        window[1] // 60,
+        window[1] % 60,
+    )
+
+
+class Throttle:
+    """Pauses while other I/O is active; accounts pauses into the heartbeat."""
+
+    def __init__(self, deadline: float, hb: dict, pressure_fn, sleep, clock):
+        self.deadline = deadline
+        self.hb = hb
+        self.pressure_fn = pressure_fn
+        self.sleep = sleep
+        self.clock = clock
+
+    def __call__(self) -> None:
+        if self.pressure_fn() <= PSI_PAUSE_ABOVE:
+            return
+        self.hb["pauses"] += 1
+        t0 = self.clock()
+        try:
+            while self.pressure_fn() > PSI_PAUSE_ABOVE:
+                left = self.deadline - self.clock()
+                if left <= 0:
+                    raise BudgetExpired()
+                self.sleep(min(PAUSE_POLL_S, left))
+        finally:
+            self.hb["paused_s"] += int(self.clock() - t0)
 
 
 def walk(root: str):
@@ -103,10 +253,93 @@ def walk(root: str):
             yield os.path.join(dirpath, name)
 
 
-def scan(root: str, name: str, budget_s: float, state_dir: Path = STATE_DIR) -> dict:
-    """One resumable pass. Returns the heartbeat dict (also written to state_dir/NAME.json)."""
-    started = time.time()
-    hb = {
+def describe(path: str, now: float | None = None) -> dict:
+    """The record `get` prints and request results carry."""
+    now = time.time() if now is None else now
+    st = os.lstat(path)
+    attrs = read_attrs(path)
+    rec = {
+        "path": path,
+        "sha256": None,
+        "state": file_state(st, attrs),
+        "mtime_ns": st.st_mtime_ns,
+    }
+    if attrs is not None:
+        rec.update(
+            sha256=attrs["sha256"],
+            hash_age_s=int(now - attrs["at"]),
+            verified_at=attrs["verified_at"],
+            verified_age_s=int(now - attrs["verified_at"]),
+        )
+        if attrs["suspect"]:
+            rec["suspect_sha256"] = attrs["suspect"]
+    return rec
+
+
+def hash_and_record(path: str, gate, suspects: dict) -> str:
+    """Read path and update xattrs. Returns hashed | verified | suspect | settling."""
+    st = os.lstat(path)
+    attrs = read_attrs(path)
+    digest = hash_file(path, gate)
+    st2 = os.lstat(path)
+    if st2.st_mtime_ns != st.st_mtime_ns or st2.st_size != st.st_size:
+        return "settling"  # changed while reading: next pass
+    now = time.time()
+    if attrs is not None and not is_stale(st2, attrs):
+        if digest == attrs["sha256"]:
+            xset(path, A_VERIFIED, str(int(now)).encode())
+            xdel(path, A_SUSPECT)
+            suspects.pop(path, None)
+            return "verified"
+        # same stamps, different content: keep the stored hash as evidence
+        xset(path, A_SUSPECT, digest.encode())
+        suspects[path] = {
+            "path": path,
+            "stored": attrs["sha256"],
+            "got": digest,
+            "mtime_ns": st2.st_mtime_ns,
+            "size": st2.st_size,
+            "detected": int(now),
+        }
+        log(
+            f"SUSPECT {path}: stored {attrs['sha256']} got {digest} (mtime/size unchanged)"
+        )
+        return "suspect"
+    write_attrs(path, digest, st2, now)
+    suspects.pop(path, None)
+    return "hashed"
+
+
+def suspects_file(state_dir: Path, name: str) -> Path:
+    return state_dir / f"{name}.suspects.json"
+
+
+def load_suspects(state_dir: Path, name: str) -> dict:
+    """Carry suspects across passes; drop those whose file is gone or changed."""
+    f = suspects_file(state_dir, name)
+    try:
+        raw = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {}
+    keep = {}
+    for path, rec in raw.items():
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if st.st_mtime_ns == rec["mtime_ns"] and st.st_size == rec["size"]:
+            keep[path] = rec
+    return keep
+
+
+def atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def new_heartbeat(name: str, root: str, started: float, window) -> dict:
+    return {
         "name": name,
         "root": root,
         "started": int(started),
@@ -119,8 +352,131 @@ def scan(root: str, name: str, budget_s: float, state_dir: Path = STATE_DIR) -> 
         "backlog": 0,
         "oldest_backlog_age_s": 0,
         "interval_s": INTERVAL_S,
+        "reverified": 0,
+        "reverify_due": 0,
+        "suspect_count": 0,
+        "suspects": [],
+        "pauses": 0,
+        "paused_s": 0,
+        "requests": 0,
+        "window": window_text(window),
+        "note": "",
     }
+
+
+def request_dirs(state_dir: Path) -> tuple[Path, Path]:
+    return state_dir / "requests", state_dir / "results"
+
+
+def resolve_under(path: str, roots: dict) -> tuple[str, str]:
+    """(fs name, resolved path) for a regular file under a configured root, else ValueError."""
+    if not os.path.isabs(path):
+        raise ValueError("path must be absolute")
+    if ".." in path.split("/"):
+        raise ValueError("'..' not allowed")
+    real = os.path.realpath(path)
+    for name, root in roots.items():
+        r = os.path.realpath(root)
+        if real == r or not real.startswith(r + os.sep):
+            continue
+        if not os.path.isfile(real):
+            raise ValueError("not a regular file")
+        return name, real
+    raise ValueError(
+        "not under a configured filesystem root (after resolving symlinks)"
+    )
+
+
+def process_requests(
+    state_dir: Path,
+    name: str,
+    root: str,
+    deadline: float,
+    suspects: dict,
+    clock=time.time,
+) -> int:
+    """Serve spooled rehash requests for this filesystem; stops at the budget, leaving the rest."""
+    req_dir, res_dir = request_dirs(state_dir)
+    served = 0
+    if not req_dir.is_dir():
+        return 0
+    res_dir.mkdir(parents=True, exist_ok=True)
+    for f in sorted(req_dir.glob("*.json")):
+        if clock() > deadline:
+            break
+        try:
+            req = json.loads(f.read_text())
+            if req.get("name") != name:
+                continue
+        except (OSError, ValueError):
+            f.unlink(missing_ok=True)
+            continue
+        result = {"id": req.get("id", f.stem), "requested_path": req.get("path")}
+        try:
+            _, real = resolve_under(req["path"], {name: root})
+            result["outcome"] = hash_and_record(real, None, suspects)
+            result.update(describe(real))
+        except (ValueError, KeyError, OSError) as e:
+            result.update(state="error", error=str(e))
+        atomic_write(res_dir / f"{f.stem}.json", json.dumps(result))
+        f.unlink(missing_ok=True)
+        served += 1
+    cutoff = clock() - RESULT_TTL_S
+    for r in res_dir.glob("*.json"):
+        try:
+            if r.stat().st_mtime < cutoff:
+                r.unlink()
+        except OSError:
+            pass
+    return served
+
+
+def scan(
+    root: str,
+    name: str,
+    budget_s: float,
+    state_dir: Path = STATE_DIR,
+    window=None,
+    reverify_days: float = REVERIFY_DAYS,
+    pressure_fn=read_pressure,
+    sleep=time.sleep,
+) -> dict:
+    """One resumable pass. Returns the heartbeat dict (also written to state_dir/NAME.json)."""
+    started = time.time()
+    deadline = started + budget_s
+    state_dir.mkdir(parents=True, exist_ok=True)
+    hb = new_heartbeat(name, root, started, window)
+    suspects = load_suspects(state_dir, name)
+    th = Throttle(deadline, hb, pressure_fn, sleep, time.time)
+
+    def finish() -> dict:
+        hb["finished"] = int(time.time())
+        hb["suspect_count"] = len(suspects)
+        hb["suspects"] = list(suspects.values())[:SUSPECT_LIST_MAX]
+        atomic_write(suspects_file(state_dir, name), json.dumps(suspects))
+        atomic_write(state_dir / f"{name}.json", json.dumps(hb))
+        return hb
+
+    hb["requests"] = process_requests(state_dir, name, root, deadline, suspects)
+    if not in_window(window, time.localtime(started)):
+        prev_f = state_dir / f"{name}.json"
+        try:
+            prev = json.loads(prev_f.read_text())
+            prev.update(
+                started=hb["started"],
+                requests=hb["requests"],
+                window=hb["window"],
+                note="outside run window",
+            )
+            hb = prev
+        except (OSError, ValueError):
+            hb["note"] = "outside run window"
+        return finish()
+
     out_of_time = False
+    cutoff = started - reverify_days * 86400
+    cands: list = []
+    due = 0
     for path in walk(root):
         try:
             st = os.lstat(path)
@@ -129,33 +485,60 @@ def scan(root: str, name: str, budget_s: float, state_dir: Path = STATE_DIR) -> 
             attrs = read_attrs(path)
             if not is_stale(st, attrs):
                 hb["fresh"] += 1
+                if path not in suspects and attrs["verified_at"] < cutoff:
+                    due += 1
+                    cands.append((attrs["verified_at"], path))
+                    if len(cands) > 2 * REVERIFY_CAND_MAX:
+                        cands.sort()
+                        del cands[REVERIFY_CAND_MAX:]
                 continue
             age = started - st.st_mtime
             if age < SETTLE_S:
                 hb["settling"] += 1
                 continue
-            if out_of_time or time.time() - started > budget_s:
+            if out_of_time or time.time() > deadline:
                 out_of_time = True
                 hb["backlog"] += 1
                 hb["oldest_backlog_age_s"] = max(hb["oldest_backlog_age_s"], int(age))
                 continue
-            digest = hash_file(path)
-            st2 = os.lstat(path)
-            if st2.st_mtime_ns != st.st_mtime_ns or st2.st_size != st.st_size:
-                hb["settling"] += 1  # changed while hashing: next pass
+            try:
+                outcome = hash_and_record(path, th, suspects)
+            except BudgetExpired:
+                out_of_time = True
+                hb["backlog"] += 1
+                hb["oldest_backlog_age_s"] = max(hb["oldest_backlog_age_s"], int(age))
                 continue
-            write_attrs(path, digest, st2, time.time())
-            hb["hashed"] += 1
+            if outcome == "hashed":
+                hb["hashed"] += 1
+            else:
+                hb["settling"] += 1
         except OSError as e:
             hb["errors"] += 1
             log(f"{path}: {e}")
-    hb["finished"] = int(time.time())
     hb["complete"] = not out_of_time
-    state_dir.mkdir(parents=True, exist_ok=True)
-    tmp = state_dir / f"{name}.json.tmp"
-    tmp.write_text(json.dumps(hb))
-    tmp.replace(state_dir / f"{name}.json")
-    return hb
+    if not out_of_time:
+        cands.sort()
+        done = 0
+        for _, path in cands:
+            if time.time() > deadline:
+                break
+            try:
+                outcome = hash_and_record(path, th, suspects)
+            except BudgetExpired:
+                break
+            except OSError as e:
+                hb["errors"] += 1
+                log(f"{path}: {e}")
+                done += 1
+                continue
+            done += 1
+            if outcome == "verified":
+                hb["reverified"] += 1
+            elif outcome == "settling":
+                hb["settling"] += 1
+        due -= done
+    hb["reverify_due"] = due
+    return finish()
 
 
 def describe_heartbeat(hb: dict | None, now: float) -> str:
@@ -163,42 +546,98 @@ def describe_heartbeat(hb: dict | None, now: float) -> str:
         return "no heartbeat: never ran"
     age = now - (hb["finished"] or hb["started"])
     stalled = age > STALL_FACTOR * hb["interval_s"]
+    extra = ""
+    if hb.get("note"):
+        extra += f" [{hb['note']}]"
+    extra += (
+        f"; reverified {hb.get('reverified', 0)} (due {hb.get('reverify_due', 0)}), "
+        f"paused {hb.get('pauses', 0)}x/{hb.get('paused_s', 0)}s, requests {hb.get('requests', 0)}"
+    )
+    if hb.get("suspect_count"):
+        extra += f"; SUSPECT {hb['suspect_count']}"
     return (
         f"{'STALLED ' if stalled else ''}last pass ended {int(age)}s ago "
         f"({'complete' if hb['complete'] else 'budget hit'}): hashed {hb['hashed']}, "
         f"fresh {hb['fresh']}, settling {hb['settling']}, errors {hb['errors']}, "
-        f"backlog {hb['backlog']} (oldest {hb['oldest_backlog_age_s']}s)"
+        f"backlog {hb['backlog']} (oldest {hb['oldest_backlog_age_s']}s){extra}"
     )
 
 
 def cmd_status_here() -> int:
+    rc = 0
     for name in FILESYSTEMS:
         f = STATE_DIR / f"{name}.json"
         hb = json.loads(f.read_text()) if f.exists() else None
         print(f"{name}: {describe_heartbeat(hb, time.time())}")
-    return 0
+        for s in (hb or {}).get("suspects", []):
+            print(f"  SUSPECT {s['path']}: stored {s['stored']} got {s['got']}")
+        if hb and hb.get("suspect_count"):
+            rc = 1
+    return rc
+
+
+GET_EXIT = {"fresh": 0, "unhashed": 1, "stale": 2, "suspect": 3}
 
 
 def cmd_get_here(path: str) -> int:
-    st = os.lstat(path)
-    attrs = read_attrs(path)
-    now = time.time()
-    if attrs is None:
-        print(json.dumps({"path": path, "sha256": None, "state": "unhashed"}))
-        return 1
-    stale = is_stale(st, attrs)
-    print(
-        json.dumps(
-            {
-                "path": path,
-                "sha256": attrs["sha256"],
-                "state": "stale" if stale else "fresh",
-                "hash_age_s": int(now - attrs["at"]),
-                "mtime_ns": st.st_mtime_ns,
-            }
-        )
+    rec = describe(path)
+    print(json.dumps(rec))
+    return GET_EXIT[rec["state"]]
+
+
+def cmd_request_here(
+    path: str,
+    wait_s: float,
+    state_dir: Path = STATE_DIR,
+    roots: dict | None = None,
+    trigger=None,
+    sleep=time.sleep,
+) -> int:
+    """Queue a rehash of one file; the next scan pass serves it before its normal walk."""
+    try:
+        name, real = resolve_under(path, roots or FILESYSTEMS)
+    except ValueError as e:
+        print(json.dumps({"path": path, "state": "error", "error": str(e)}))
+        return 5
+    req_dir, res_dir = request_dirs(state_dir)
+    req_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    res_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    rid = uuid.uuid4().hex
+    req = {"id": rid, "name": name, "path": real, "requested": int(time.time())}
+    atomic_write(req_dir / f"{rid}.json", json.dumps(req))
+    if trigger is None:
+        trigger = trigger_pass
+    trigger(name)
+    if wait_s <= 0:
+        print(json.dumps({"id": rid, "path": real, "state": "queued"}))
+        return 0
+    limit = min(wait_s, WAIT_MAX_S)
+    t0 = time.time()
+    res = res_dir / f"{rid}.json"
+    while time.time() - t0 < limit:
+        if res.exists():
+            rec = json.loads(res.read_text())
+            res.unlink(missing_ok=True)
+            print(json.dumps(rec))
+            return GET_EXIT.get(rec.get("state"), 5)
+        sleep(REQUEST_POLL_S)
+    log(
+        f"request {rid} {real}: no result after {int(time.time() - t0)}s (limit {int(limit)}s); still queued"
     )
-    return 2 if stale else 0
+    print(json.dumps({"id": rid, "path": real, "state": "pending"}))
+    return 4
+
+
+def trigger_pass(name: str) -> None:
+    """Start the oneshot now so the request is not left waiting for the timer; no-op if already running."""
+    try:
+        subprocess.run(
+            ["systemctl", "start", "--no-block", f"{UNIT}{name}.service"],
+            check=False,
+            timeout=10,  # systemctl --no-block only enqueues the job, expected <1 s
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"trigger {name}: {e}")
 
 
 def service_text() -> str:
@@ -211,6 +650,8 @@ ConditionPathIsMountPoint=/srv/%i
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
+IOWeight=1
+CPUWeight=1
 TimeoutStartSec={TIMEOUT_S}
 StateDirectory=awto-filehash
 ExecStart=/usr/bin/python3 {BOX_COPY} scan /srv/%i --name %i --budget-s {BUDGET_S}
@@ -231,19 +672,24 @@ WantedBy=timers.target
 """
 
 
-def ssh(cmd: str, check: bool = True) -> str:
+def ssh_rc(cmd: str, timeout: float = 60) -> tuple[int, str]:
     log(f"box$ {cmd[:160]}")
     r = subprocess.run(
         [sys.executable, str(HERE / "ssh-woomera.py"), "--", cmd],
         capture_output=True,
         text=True,
-        timeout=60,  # one systemctl/cp over LAN ssh, expected <3 s
+        timeout=timeout,  # default: one systemctl/cp over LAN ssh, expected <3 s
     )
     out = (r.stdout + r.stderr).strip()
     if out:
         print(out)
-    if check and r.returncode:
-        raise SystemExit(f"remote command failed rc={r.returncode}")
+    return r.returncode, out
+
+
+def ssh(cmd: str, check: bool = True) -> str:
+    rc, out = ssh_rc(cmd)
+    if check and rc:
+        raise SystemExit(f"remote command failed rc={rc}")
     return out
 
 
@@ -284,30 +730,51 @@ def main() -> int:
     sub.add_parser("status")
     g = sub.add_parser("get")
     g.add_argument("path")
+    r = sub.add_parser("request")
+    r.add_argument("path")
+    r.add_argument(
+        "--wait",
+        type=float,
+        default=0,
+        help=f"seconds to wait for the result (max {WAIT_MAX_S})",
+    )
     s = sub.add_parser("scan")
     s.add_argument("root")
     s.add_argument("--name", required=True)
     s.add_argument("--budget-s", type=float, default=BUDGET_S)
     s.add_argument("--state-dir", default=str(STATE_DIR))
-    ap.add_argument("--here", action="store_true", help="run status/get on this host")
+    s.add_argument("--window", type=parse_window, default=parse_window(DEFAULT_WINDOW))
+    s.add_argument("--reverify-days", type=float, default=REVERIFY_DAYS)
+    ap.add_argument(
+        "--here", action="store_true", help="run status/get/request on this host"
+    )
     a = ap.parse_args()
     if a.cmd == "install":
         return cmd_install()
     if a.cmd == "uninstall":
         return cmd_uninstall()
     if a.cmd == "scan":
-        hb = scan(a.root, a.name, a.budget_s, Path(a.state_dir))
+        hb = scan(
+            a.root, a.name, a.budget_s, Path(a.state_dir), a.window, a.reverify_days
+        )
         log(describe_heartbeat(hb, time.time()))
         return 0
     if a.cmd == "status":
         if a.here:
             return cmd_status_here()
-        ssh(f"python3 {BOX_COPY} --here status")
-        return 0
+        return ssh_rc(f"python3 {BOX_COPY} --here status")[0]
+    if a.cmd == "request":
+        if a.here:
+            return cmd_request_here(a.path, a.wait)
+        wait = min(a.wait, WAIT_MAX_S)
+        # ssh outlives the box-side wait by 30 s of connection overhead
+        return ssh_rc(
+            f"python3 {BOX_COPY} --here request {shlex.quote(a.path)} --wait {wait}",
+            timeout=wait + 30,
+        )[0]
     if a.here:
         return cmd_get_here(a.path)
-    ssh(f"python3 {BOX_COPY} --here get {a.path!r}", check=False)
-    return 0
+    return ssh_rc(f"python3 {BOX_COPY} --here get {shlex.quote(a.path)}")[0]
 
 
 if __name__ == "__main__":
