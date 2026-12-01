@@ -6,13 +6,15 @@
   ./scripts/disk-serials.py             # run on the box over ssh, log to tmp/logs/disk-serials.log
   (on the box) disk-serials.py --local
 
-- Columns: dev, size, model, serial, firmware, bus, USB bridge id (vid:pid), by-id name.
+- Two tables by interface. SATA: disk + negotiated link speed.
+- USB: disk + bridge (vid:pid, name, serial, firmware = bcdDevice), USB speed, kernel driver (uas/usb-storage), port path.
 - Device letters shift with probe order; the serial is the stable key (scripts/stock-bench.py keys on it).
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,23 +26,52 @@ SSH_TIMEOUT_S = (
 )
 
 
-def udev(dev: str) -> dict[str, str]:
-    out = subprocess.run(
-        ["udevadm", "info", "--query=property", f"--name=/dev/{dev}"],
-        capture_output=True,
-        text=True,
-    ).stdout
-    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+def attr(d: Path, name: str) -> str:
+    try:
+        return (d / name).read_text().strip()
+    except OSError:
+        return "-"
 
 
-def usb_id(dev: str) -> str:
-    """vid:pid of the nearest USB device above the block device in sysfs."""
+def usb_info(dev: str) -> list[str]:
+    """Bridge facts from the nearest USB device above the block device in sysfs."""
     p = Path("/sys/block", dev).resolve()
-    for parent in [p, *p.parents]:
-        v, i = parent / "idVendor", parent / "idProduct"
-        if v.exists() and i.exists():
-            return f"{v.read_text().strip()}:{i.read_text().strip()}"
-    return "?"
+    driver = next(
+        (
+            (q / "driver").resolve().name
+            for q in p.parents
+            if re.fullmatch(r"\d+-[\d.]+:\d+\.\d+", q.name) and (q / "driver").exists()
+        ),
+        "-",
+    )
+    for q in p.parents:
+        if (q / "idVendor").exists():
+            name = f"{attr(q, 'manufacturer')} {attr(q, 'product')}"
+            return [
+                f"{attr(q, 'idVendor')}:{attr(q, 'idProduct')}",
+                name,
+                attr(q, "serial"),
+                attr(q, "bcdDevice"),
+                f"{attr(q, 'speed')} Mb/s",
+                driver,
+                q.name,
+            ]
+    return ["?"] * 7
+
+
+def sata_speed(dev: str) -> str:
+    """Negotiated SATA link speed of the ataN port the disk hangs off."""
+    for part in Path("/sys/block", dev).resolve().parts:
+        if part.startswith("ata") and part[3:].isdigit():
+            return attr(Path("/sys/class/ata_link", "link" + part[3:]), "sata_spd")
+    return "-"
+
+
+def table(rows: list[list[str]]) -> None:
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
+    print()
 
 
 def local() -> int:
@@ -52,28 +83,38 @@ def local() -> int:
             check=True,
         ).stdout
     )["blockdevices"]
-    rows = [("DEV", "SIZE", "MODEL", "SERIAL", "FW", "BUS", "BRIDGE", "BY-ID")]
-    for d in disks:
+    disk_cols = ["DEV", "SIZE", "MODEL", "SERIAL", "FW"]
+    sata = [[*disk_cols, "LINK"]]
+    usb = [
+        [
+            *disk_cols,
+            "BRIDGE",
+            "BRIDGE NAME",
+            "BRIDGE SERIAL",
+            "BRIDGE FW",
+            "USB SPEED",
+            "DRIVER",
+            "PORT",
+        ]
+    ]
+    for d in sorted(disks, key=lambda x: x["name"]):
         if d["name"].startswith("zram"):
             continue
-        p = udev(d["name"])
-        bridge = usb_id(d["name"]) if d["tran"] == "usb" else "-"
-        by_id = next((x for x in p.get("DEVLINKS", "").split() if "/by-id/" in x), "-")
-        rows.append(
-            (
-                d["name"],
-                d["size"],
-                (d["model"] or "").strip(),
-                d["serial"] or "-",
-                (d["rev"] or "-").strip(),
-                d["tran"] or "-",
-                bridge,
-                by_id.rsplit("/", 1)[-1],
-            )
-        )
-    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
-    for r in rows:
-        print("  ".join(c.ljust(w) for c, w in zip(r, widths)))
+        row = [
+            d["name"],
+            d["size"],
+            (d["model"] or "").strip(),
+            d["serial"] or "-",
+            (d["rev"] or "-").strip(),
+        ]
+        if d["tran"] == "usb":
+            usb.append([*row, *usb_info(d["name"])])
+        else:
+            sata.append([*row, sata_speed(d["name"])])
+    print("SATA")
+    table(sata)
+    print("USB")
+    table(usb)
     return 0
 
 
