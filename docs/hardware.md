@@ -83,16 +83,16 @@ NAND, NO eMMC.**
 |---|---|---|---|
 | **SPI-NOR** | Macronix **MX25U25635F**, 32 MiB, 1.8 V | al_boot SPL + U-Boot + env + identity EEPROM + recovery kernel | ✅ always (live `SF: Detected MX25U25635F`, JEDEC `C2 25 39`) |
 | **Parallel NAND** | Micron **MT29F8G08ABBCAH4**, 1 GiB, 1.8 V SLC (mark `NQ299`) | al_boot + kernel + rootfs — **our boot medium** | ✅ live (mfr `0x2C` dev `0xA3`) |
-| **eMMC** | Samsung KLM4G1FE3B-B001, 4 GB (BGA **populated** on this board) | boot medium on eMMC variants (`bootemmc`, over USB xHCI) | ⚠ **populated but hostless** on ea16 — see probe below |
-| **USB / SATA** | external stick (removed SanDisk); SSD on SATA | our Fedora rootfs lives on the **SATA SSD** | external only |
+| **eMMC** | none seen | boot medium on other SKUs (`bootemmc`, over USB xHCI) | ❌ not on ea16: no eMMC, USB-eMMC bridge or empty BGA footprint in the 130 board photos (sweep 2026-12-02, #392); no MMC host in Linux or the stock DTB |
+| **USB / SATA** | internal USB socket (SanDisk stick removed); SSD on SATA | our Fedora rootfs lives on the **SATA SSD** | one USB port, internal |
 
 **eMMC probe (2026-08-17, live Fedora, `tmp/probe-emmc.tcl` + `probe-usb.tcl`):**
 Linux sees **no eMMC** — no `/sys/class/mmc_host`, no `/dev/mmcblk*`, nothing in
 `dmesg | grep mmc/sdhci/emmc`. **No MMC controller node exists in the SoC dtsi or
 the stock 4.19 DTB** — the AL-324's eMMC is not on a native SD host. The family
 accesses it over **USB** (stock U-Boot `bootemmc` = `usb start`), but the xHCI
-host (ASM1042A `0001:01:00.0`) enumerates **0 downstream devices** — the USB-eMMC
-**bridge is not populated/powered on this SKU**, so the populated BGA has no host.
+host (ASM1042A `0001:01:00.0`) enumerates **0 downstream devices** on its second
+root port pair; the photos show no bridge and no eMMC either (#392).
 lsblk = only SATA (`sda` SSD, `sdb`/`sdc` WDC 8 TB) + zram. **To confirm the
 bridge:** at U-Boot, `usb start; usb tree` — the stock path; if it finds a
 device the bridge+eMMC are reachable, else the bridge is unpopulated.
@@ -130,9 +130,9 @@ single-gate logic near U122); **there is no PCA9675** — UB1 and U10 both read
   [components.md](components.md); live binds `adt7475`).
 - **Shift reg = Toshiba TC74VHC595** (≡ SN74HC595 functionally).
 
-**Still needs a reshoot:** the **eMMC (KLM4G1FE3B)** and any **USB-eMMC bridge**
-were NOT captured (consistent with the live "no eMMC on the USB bus" probe); the
-matte-black QFP **U1** in the SATA area is unread.
+**No reshoot needed for the eMMC:** all 132 photos viewed 2026-12-02, none shows an
+eMMC or USB-eMMC bridge (#392). The earlier part number `KLM4G1FE3B` had no source and
+was removed. **U1** (QFN-32 beside OSC1 and TP184-TP187) is still unread.
 
 ## Sensors and misc
 
