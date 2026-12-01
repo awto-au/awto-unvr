@@ -5,8 +5,10 @@
 
   ./scripts/srv-to-mirror.py            # copy windows-sdc, refs, truenas-install -> /srv/mirror/samsung-srv/, then dry-run verify
   ./scripts/srv-to-mirror.py --verify   # verify only
+  ./scripts/srv-to-mirror.py --src /mnt/samsung/srv [--delete-source]   # Samsung root mounted elsewhere; move = copy, verify, rm
 
-- Source is the Samsung root (`/`), not the mount points /srv/mirror, /srv/single.
+- Source is the Samsung root (`/` or --src ROOT), not the mount points /srv/mirror, /srv/single.
+- --delete-source rm -rf's the three source dirs only after a verify with zero differences, and refuses a source on the mirror's filesystem.
 - Copy never deletes at the destination; verify is `rsync -an` (size + mtime), nothing written.
 - Verify ignores user.sha256* xattrs: file-hash-cache.py (#378) adds them to the copied files.
 - Log: tmp/logs/srv-to-mirror.log (full stream).
@@ -29,8 +31,9 @@ from _repo import make_log  # noqa: E402
 log = make_log("srv-to-mirror")
 DIRS = ("windows-sdc", "refs", "truenas-install")
 DEST = "/srv/mirror/samsung-srv"
-# rsync --info=progress2 reports every second; 60 s of silence = hung (host-process stall rule).
-STALL_S = 60
+# rsync prints nothing while it stat()s already-copied files on the cold btrfs HDD mirror: a gap >60 s was
+# measured at 09:29 on 2026-12-02 (630k files). 300 s = 5x that; on expiry the ssh is killed and logged.
+STALL_S = 300
 # Backstop: 344 GB at a pessimistic 50 MB/s (SATA HDD mirror, small files) = ~6900 s, x3.
 BACKSTOP_S = 21000
 
@@ -62,20 +65,41 @@ def stream(cmd: str) -> int:
     return p.wait()
 
 
+def verify_cmd(srcs: str) -> str:
+    """Exit 0 only when the dry run lists no difference (directory-time lines ignored)."""
+    return (
+        f"raw=$(rsync -anHAX -i -f'-x user.sha256*' {srcs} {DEST}/ 2>&1) || {{ echo rsync-failed; exit 2; }}; "
+        "out=$(printf '%s\\n' \"$raw\" | grep -vE '^(\\.d|sending incremental file list|$)'); "
+        "n=$(printf '%s' \"$out\" | grep -c .); printf '%s\\n' \"$out\" | head -40; "
+        'echo "differences=$n"; [ "$n" = 0 ]'
+    )
+
+
+def delete_cmd(root: str) -> str:
+    """rm the copied dirs under root; refuses a root on the mirror's own filesystem."""
+    dirs = " ".join(f"{root}/{d}" for d in DIRS)
+    return (
+        f'[ "$(stat -c %d {root})" != "$(stat -c %d {DEST})" ] || {{ echo same-fs-refused; exit 3; }}; '
+        f"rm -rf {dirs}; echo deleted"
+    )
+
+
 def main() -> int:
-    verify_only = "--verify" in sys.argv
-    srcs = " ".join(f"/srv/{d}" for d in DIRS)
-    if not verify_only:
+    argv = sys.argv[1:]
+    root = argv[argv.index("--src") + 1] if "--src" in argv else "/srv"
+    srcs = " ".join(f"{root}/{d}" for d in DIRS)
+    if "--verify" not in argv:
         rc = stream(
             f"mkdir -p {DEST} && rsync -aHAX --info=progress2 --partial {srcs} {DEST}/"
         )
         log(f"copy rc={rc}")
         if rc:
             return rc
-    rc = stream(
-        f"rsync -anHAX --itemize-changes -f'-x user.sha256*' {srcs} {DEST}/ | head -50; echo verify-done"
-    )
-    log(f"verify rc={rc} (lines above = differences; none = identical by size+mtime)")
+    rc = stream(verify_cmd(srcs))
+    log(f"verify rc={rc} (0 = no differences by size+mtime; lines above = differences)")
+    if rc == 0 and "--delete-source" in argv:
+        rc = stream(delete_cmd(root))
+        log(f"delete-source rc={rc}")
     return rc
 
 

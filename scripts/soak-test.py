@@ -19,6 +19,9 @@ Three workers run in parallel for --duration, each looping its own workload:
         robin. O_DIRECT only - `hdparm -t` understates by ~4x on this box and
         is not evidence. WRITES ARE NEVER ISSUED: see _safe_disks().
   usb   fio --direct=1 sequential read on the USB-attached SSD.
+  cpumem  stress-ng: 3 CPU workers + one VM worker on 35% of RAM (--skip-cpumem).
+  rootio  fio O_DIRECT 4k random 60/40 on FILES in the root fs, 2 x 2 GiB under /var/tmp/awto-stress (--skip-rootio);
+          the only workload that writes, and only to those files.
 
 Health is sampled every --sample-interval into the log so a crash leaves a
 partial record: dmesg tail, per-port ethtool -S deltas, interrupt counts,
@@ -446,6 +449,76 @@ def interesting_delta(before: dict, after: dict) -> list[str]:
     return out
 
 
+class CpuMemWorker(Worker):
+    """stress-ng CPU (3 of 4 cores) + one VM worker on 35% of RAM, in fixed rounds.
+
+    Same shape as the load that sat on the box when a USB-root boot died: busy CPUs, page-cache churn, little free RAM."""
+
+    def __init__(self, box: Box, deadline: float, round_s: int) -> None:
+        super().__init__("cpumem", deadline)
+        self.box = box
+        self.round_s = round_s
+
+    def run(self) -> None:
+        while self.left() > self.round_s:
+            out = self.box.out(
+                f"stress-ng --cpu 3 --vm 1 --vm-bytes 35% --timeout {self.round_s}s "
+                "--metrics-brief 2>&1; echo rc=$?",
+                timeout=self.round_s * 2 + 30,
+            )
+            if "rc=0" not in out:
+                self.errors.append(f"cpumem: stress-ng failed: {out[-200:]!r}")
+                log(f"FAIL cpumem: {out[-200:]!r}")
+                continue
+            ops = {
+                m.group(1): int(m.group(2))
+                for m in re.finditer(r"\]\s+(cpu|vm)\s+(\d+)\s", out)
+            }
+            self.results.append({"ops": ops, "t": now()})
+            log(f"cpumem round ok, bogo ops: {ops}")
+
+
+class RootIoWorker(Worker):
+    """fio on files in the ROOT filesystem (the USB SSD when booted from it): 4k random 60/40 read/write,
+    O_DIRECT, 2 jobs x 2 GiB, so the root disk is written while it is also carrying the OS."""
+
+    DIR = "/var/tmp/awto-stress"
+
+    def __init__(self, box: Box, deadline: float, round_s: int) -> None:
+        super().__init__("rootio", deadline)
+        self.box = box
+        self.round_s = round_s
+
+    def run(self) -> None:
+        self.box.run(f"mkdir -p {self.DIR}", timeout=30)
+        try:
+            while self.left() > self.round_s:
+                out = self.box.out(
+                    f"fio --name=rootio --directory={self.DIR} --size=2G --numjobs=2 "
+                    "--rw=randrw --rwmixread=60 --bs=4k --iodepth=16 --direct=1 "
+                    f"--ioengine=libaio --runtime={self.round_s} --time_based "
+                    "--group_reporting --output-format=json",
+                    timeout=self.round_s * 2 + 60,
+                )
+                try:
+                    j = json.loads(out)["jobs"][0]
+                    rec = {
+                        "read_iops": round(j["read"]["iops"]),
+                        "write_iops": round(j["write"]["iops"]),
+                        "err": j.get("error", 0),
+                        "t": now(),
+                    }
+                    self.results.append(rec)
+                    log(f"rootio: {rec}")
+                    if rec["err"]:
+                        self.errors.append(f"rootio: fio error {rec['err']}")
+                except (ValueError, KeyError, IndexError) as e:
+                    self.errors.append(f"rootio: unparseable fio output ({e})")
+                    log(f"FAIL rootio: unparseable fio output ({e}): {out[-200:]!r}")
+        finally:
+            self.box.run(f"rm -rf {self.DIR}", timeout=60)
+
+
 def dmesg_new(before: str, after: str) -> list[str]:
     """Lines present after but not before. dmesg is a ring buffer, so compare
     by line content after stripping the timestamp rather than by offset."""
@@ -489,6 +562,14 @@ def main() -> int:
     ap.add_argument("--skip-eth", action="store_true")
     ap.add_argument("--skip-sata", action="store_true")
     ap.add_argument("--skip-usb", action="store_true")
+    ap.add_argument(
+        "--skip-cpumem", action="store_true", help="no stress-ng CPU/RAM load"
+    )
+    ap.add_argument(
+        "--skip-rootio",
+        action="store_true",
+        help="no fio writes to files on the root fs",
+    )
     ap.add_argument("--out", type=Path, default=REPO / "tmp" / "soak-result.json")
     args = ap.parse_args()
 
@@ -531,6 +612,10 @@ def main() -> int:
         workers.append(DiskWorker("sata", box, deadline, sata, args.disk_round))
     if not args.skip_usb and usb:
         workers.append(DiskWorker("usb", box, deadline, [usb], args.disk_round))
+    if not args.skip_cpumem:
+        workers.append(CpuMemWorker(box, deadline, args.disk_round))
+    if not args.skip_rootio:
+        workers.append(RootIoWorker(box, deadline, args.disk_round))
     if not workers:
         sys.exit("FATAL: nothing to run")
 
@@ -625,6 +710,21 @@ def main() -> int:
                     "n": len(vals),
                     "round_s": args.eth_round,
                 }
+        elif w.name == "rootio":
+            for k in ("read_iops", "write_iops"):
+                vals = [r[k] for r in w.results]
+                summary[f"rootio_{k}"] = {
+                    "min": min(vals),
+                    "max": max(vals),
+                    "mean": round(sum(vals) / len(vals)),
+                    "n": len(vals),
+                    "round_s": args.disk_round,
+                }
+        elif w.name == "cpumem":
+            summary["cpumem_rounds"] = {
+                "n": len(w.results),
+                "round_s": args.disk_round,
+            }
         else:
             for dev in {r["dev"] for r in w.results}:
                 vals = [r["mb_s"] for r in w.results if r["dev"] == dev]
