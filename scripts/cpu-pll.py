@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Awto / Daniel Tyrrell
+"""Runtime CPU PLL reprogram (overclock) for woomera's AL-324 (#29). Runs on the box over ssh.
+
+  ./dev.py cpu-pll status              # decode the CPU PLL (read-only)
+  ./dev.py cpu-pll set MHZ             # plan only: old -> new register values
+  ./dev.py cpu-pll set MHZ --go        # bypass -> program -> relock -> unbypass
+  ./dev.py cpu-pll bench               # single-thread openssl sha256 throughput (scales with core clock)
+
+- PLL is REV1 (status_7 revision 0). Values come from the vendor HAL's al_pll_freq_map_v1_100 only.
+- Sequence = vendor al_pll_freq_set_v1 wrapped in PLL bypass, so the cores run on the 100 MHz reference
+  while the PLL relocks. On lock timeout the previous values are restored; bypass stays on if even that fails.
+- Runtime only: a cold power cycle returns the strap's 1700 MHz. Findings: issue #29.
+"""
+
+from __future__ import annotations
+
+import mmap
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RING = 0xFD860000
+CPU = 0xD00  # CPU PLL block inside the ring page
+SETUP_0, SETUP_1, SETUP_6, STATUS_7 = 0x00, 0x04, 0x18, 0x1C
+RELOCK = BYPASS = LOCK = 1 << 31
+# MHz -> (nf, nr, od, bwadj), copied from the vendor al_pll_freq_map_v1_100 (REV1, 100 MHz ref).
+V1_100 = {
+    1600: (31, 0, 1, 15),
+    1700: (33, 0, 1, 16),
+    1800: (35, 0, 1, 17),
+    1900: (37, 0, 1, 18),
+    2000: (19, 0, 0, 9),
+    2100: (20, 0, 0, 9),
+    2200: (21, 0, 0, 10),
+    2300: (22, 0, 0, 10),
+    2400: (23, 0, 0, 11),
+    2500: (24, 0, 0, 11),
+    2600: (25, 0, 0, 12),
+    2700: (26, 0, 0, 12),
+}
+# PLL relock has no documented bound; generic PLLs lock in tens to hundreds of us. 2 ms then restore + log
+# the measured time, so a too-short limit names itself instead of hanging (rule: aggressive timeouts).
+LOCK_TIMEOUT_S = 0.002
+
+
+class Pll:
+    def __init__(self, write: bool) -> None:
+        flags = os.O_RDWR if write else os.O_RDONLY
+        self.fd = os.open("/dev/mem", flags | os.O_SYNC)
+        prot = mmap.PROT_READ | (mmap.PROT_WRITE if write else 0)
+        self.m = mmap.mmap(self.fd, 0x1000, mmap.MAP_SHARED, prot, offset=RING)
+
+    def rd(self, reg: int) -> int:
+        return struct.unpack("<I", self.m[CPU + reg : CPU + reg + 4])[0]
+
+    def wr(self, reg: int, val: int) -> None:
+        self.m[CPU + reg : CPU + reg + 4] = struct.pack("<I", val & 0xFFFFFFFF)
+
+    def wait_lock(self) -> float | None:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < LOCK_TIMEOUT_S:
+            if self.rd(STATUS_7) & LOCK:
+                return time.monotonic() - t0
+        return None
+
+
+def decode(s0: int, s1: int) -> dict:
+    nf, nr, od = s0 & 0x1FFF, (s0 >> 16) & 0x3F, (s0 >> 24) & 0xF
+    return {
+        "nf": nf,
+        "nr": nr,
+        "od": od,
+        "bwadj": s1 & 0xFFF,
+        "mhz": round(100 * (nf + 1) / ((nr + 1) * (od + 1)), 2),
+    }
+
+
+def setup0_for(mhz: int) -> tuple[int, int]:
+    nf, nr, od, bw = V1_100[mhz]
+    return (nf | nr << 16 | od << 24), bw
+
+
+def status() -> int:
+    p = Pll(write=False)
+    s0, s1, s6, st = (p.rd(r) for r in (SETUP_0, SETUP_1, SETUP_6, STATUS_7))
+    rev = (st >> 16) & 0xF
+    print(
+        f"setup_0=0x{s0:08x} setup_1=0x{s1:08x} setup_6=0x{s6:08x} status_7=0x{st:08x} "
+        f"rev={rev} locked={bool(st & LOCK)} bypass={bool(s6 & BYPASS)} {decode(s0, s1)}"
+    )
+    return 0 if rev == 0 else 3
+
+
+def set_freq(mhz: int, go: bool) -> int:
+    if mhz not in V1_100:
+        print(f"refused: {mhz} MHz not in the vendor v1 table {sorted(V1_100)}")
+        return 2
+    p = Pll(write=go)
+    if (p.rd(STATUS_7) >> 16) & 0xF:
+        print("refused: PLL revision is not REV1")
+        return 3
+    old0, old1, old6 = p.rd(SETUP_0), p.rd(SETUP_1), p.rd(SETUP_6)
+    new0, bw = setup0_for(mhz)
+    new1 = (old1 & ~0xFFF) | bw
+    print(
+        f"plan: setup_0 0x{old0:08x} -> 0x{new0:08x}, setup_1 0x{old1:08x} -> 0x{new1:08x}"
+    )
+    print(f"      {decode(old0, old1)} -> {decode(new0, new1)}")
+    if not go:
+        print("plan only; pass --go to write")
+        return 0
+    p.wr(SETUP_6, old6 | BYPASS)
+    p.wr(SETUP_0, new0)
+    p.wr(SETUP_1, new1)
+    p.wr(SETUP_0, new0 | RELOCK)
+    t = p.wait_lock()
+    if t is None:
+        print(
+            f"LOCK TIMEOUT after {LOCK_TIMEOUT_S * 1e3:.1f} ms at {mhz} MHz; restoring previous values"
+        )
+        p.wr(SETUP_0, old0 & ~RELOCK)
+        p.wr(SETUP_1, old1)
+        p.wr(SETUP_0, old0 | RELOCK)
+        t2 = p.wait_lock()
+        if t2 is None:
+            print(
+                "restore did not lock either: leaving BYPASS on (cores on the 100 MHz reference)"
+            )
+            return 4
+        p.wr(SETUP_6, old6 & ~BYPASS)
+        print(f"restored, relocked in {t2 * 1e6:.0f} us")
+        return 5
+    p.wr(SETUP_6, old6 & ~BYPASS)
+    print(f"locked in {t * 1e6:.0f} us; bypass off")
+    return status()
+
+
+def bench() -> int:
+    """openssl single-thread sha256 on 16 KiB blocks: compute-bound, so it scales with the core clock."""
+    out = subprocess.run(
+        ["openssl", "speed", "-seconds", "3", "-bytes", "16384", "sha256"],
+        capture_output=True,
+        text=True,
+        timeout=30,  # 3 s run + openssl start-up; expiry raises and the caller sees the traceback
+    ).stdout
+    m = re.search(r"^sha256\s+([\d.]+)k", out, re.M)
+    print(f"sha256 16 KiB: {m.group(1) if m else '?'} kB/s")
+    return 0 if m else 1
+
+
+def box_main(argv: list[str]) -> int:
+    if argv[:1] == ["status"]:
+        return status()
+    if argv[:1] == ["bench"]:
+        return bench()
+    if argv[:1] == ["set"] and len(argv) >= 2:
+        return set_freq(int(argv[1]), "--go" in argv)
+    print(__doc__)
+    return 2
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    if "--local" in argv:
+        argv.remove("--local")
+        return box_main(argv)
+    here = Path(__file__).resolve().parent
+    sys.path.insert(0, str(here))
+    from _net import WOOMERA_DATA_IP
+    from _repo import make_log
+
+    log = make_log("cpu-pll")
+    subprocess.run(
+        [
+            "scp",
+            "-q",
+            str(Path(__file__).resolve()),
+            f"root@{WOOMERA_DATA_IP}:/root/cpu-pll.py",
+        ],
+        check=True,
+    )
+    r = subprocess.run(
+        [
+            "ssh",
+            f"root@{WOOMERA_DATA_IP}",
+            "python3 /root/cpu-pll.py --local " + " ".join(argv),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,  # status/set finish in under a second, bench in ~4 s; a hung box shows as expiry
+    )
+    out = (r.stdout + r.stderr).rstrip()
+    log(
+        f"cpu-pll {' '.join(argv)} rc={r.returncode}\n{out}"
+    )  # make_log also echoes to the terminal
+    return r.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

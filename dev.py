@@ -1365,6 +1365,15 @@ def cmd_io_tune(extra: list[str]) -> int:
 
 
 @command(
+    "runtime CPU PLL overclock on woomera: status, set MHZ (plan; --go writes), bench (scripts/cpu-pll.py, #29)",
+    args="status | set MHZ [--go] | bench",
+    kind="action",
+)
+def cmd_cpu_pll(extra: list[str]) -> int:
+    return _run_script("scripts/cpu-pll.py", extra)
+
+
+@command(
     "copy /srv data off the Samsung root onto the btrfs mirror, then dry-run verify "
     "(scripts/srv-to-mirror.py)",
     args="[--verify]",
