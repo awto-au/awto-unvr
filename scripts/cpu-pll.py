@@ -6,11 +6,11 @@
   ./dev.py cpu-pll status              # decode the CPU PLL (read-only)
   ./dev.py cpu-pll set MHZ             # plan only: old -> new register values
   ./dev.py cpu-pll set MHZ --go        # bypass -> program -> relock -> unbypass
-  ./dev.py cpu-pll bench               # single-thread openssl sha256 throughput (scales with core clock)
+  ./dev.py cpu-pll bench               # one-core stress-ng int64 bogo ops/s (scales with core clock)
 
 - PLL is REV1 (status_7 revision 0). Values come from the vendor HAL's al_pll_freq_map_v1_100 only.
-- Sequence = vendor al_pll_freq_set_v1 wrapped in PLL bypass, so the cores run on the 100 MHz reference
-  while the PLL relocks. On lock timeout the previous values are restored; bypass stays on if even that fails.
+- Sequence = vendor al_pll_freq_set_v1 (live relock). --bypass wraps it in PLL bypass (left the cores slow, #29)
+  On lock timeout the previous values are restored.
 - Runtime only: a cold power cycle returns the strap's 1700 MHz. Findings: issue #29.
 """
 
@@ -97,7 +97,7 @@ def status() -> int:
     return 0 if rev == 0 else 3
 
 
-def set_freq(mhz: int, go: bool) -> int:
+def set_freq(mhz: int, go: bool, bypass: bool = False) -> int:
     if mhz not in V1_100:
         print(f"refused: {mhz} MHz not in the vendor v1 table {sorted(V1_100)}")
         return 2
@@ -115,7 +115,9 @@ def set_freq(mhz: int, go: bool) -> int:
     if not go:
         print("plan only; pass --go to write")
         return 0
-    p.wr(SETUP_6, old6 | BYPASS)
+    # Vendor al_pll_freq_set_v1 clears bypass and relocks live. --bypass wraps it: on 2026-12-02 that left the
+    # cores ~19x slow even after returning to 1700 MHz (#29), so it is opt-in only.
+    p.wr(SETUP_6, (old6 | BYPASS) if bypass else (old6 & ~BYPASS))
     p.wr(SETUP_0, new0)
     p.wr(SETUP_1, new1)
     p.wr(SETUP_0, new0 | RELOCK)
@@ -142,15 +144,25 @@ def set_freq(mhz: int, go: bool) -> int:
 
 
 def bench() -> int:
-    """openssl single-thread sha256 on 16 KiB blocks: compute-bound, so it scales with the core clock."""
-    out = subprocess.run(
-        ["openssl", "speed", "-seconds", "3", "-bytes", "16384", "sha256"],
+    """stress-ng one core, int64 method: register-only arithmetic, so bogo ops/s scales with the core clock."""
+    r = subprocess.run(
+        [
+            "stress-ng",
+            "--cpu",
+            "1",
+            "--cpu-method",
+            "int64",
+            "--timeout",
+            "5s",
+            "--metrics-brief",
+        ],
         capture_output=True,
         text=True,
-        timeout=30,  # 3 s run + openssl start-up; expiry raises and the caller sees the traceback
-    ).stdout
-    m = re.search(r"^sha256\s+([\d.]+)k", out, re.M)
-    print(f"sha256 16 KiB: {m.group(1) if m else '?'} kB/s")
+        timeout=30,  # 5 s run + start-up; expiry raises and the caller sees the traceback
+    )
+    out = r.stdout + r.stderr  # stress-ng's metrics line goes to either, by version
+    m = re.search(r"\]\s+cpu\s+\d+\s+[\d.]+\s+[\d.]+\s+[\d.]+\s+([\d.]+)", out)
+    print(f"int64 1 core: {m.group(1) if m else '?'} bogo ops/s (real time)")
     return 0 if m else 1
 
 
@@ -160,7 +172,7 @@ def box_main(argv: list[str]) -> int:
     if argv[:1] == ["bench"]:
         return bench()
     if argv[:1] == ["set"] and len(argv) >= 2:
-        return set_freq(int(argv[1]), "--go" in argv)
+        return set_freq(int(argv[1]), "--go" in argv, "--bypass" in argv)
     print(__doc__)
     return 2
 
