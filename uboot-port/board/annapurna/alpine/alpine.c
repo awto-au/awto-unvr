@@ -1188,7 +1188,7 @@ int dram_init_banksize(void)
  * `reset`. Stock's next boot had a fully clean eth both times - ping and a
  * real bulk tftpboot transfer both succeeded, no T-timeout poisoning.
  */
-static void al_eth_flr_all(void)
+void al_eth_flr_all(void)	/* also ddrtrain_cmd.c (#393) */
 {
 	struct udevice *bus, *dev;
 

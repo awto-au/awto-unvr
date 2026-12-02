@@ -26,6 +26,9 @@ Copied verbatim (Annapurna, unmodified):
 - `al_hal_ddr_alpine_v2.c` — the Alpine V2 implementation (`_al_ddr_*`).
 - `al_hal_sys_fabric_utils.c` — nb/fabric int helpers (referenced by the
   compiled-in, unused parity-int-unmask path).
+- `al_hal_ddr_init_alpine_v2.c`, `al_hal_ddr_init.h`, `al_hal_ddr_common.h`,
+  `al_hal_ddr_jedec_ddr3.h` — `al_ddr_init` (full retrain). Built ONLY into the
+  `ddrtrain` SRAM stage, never into U-Boot (#393).
 - Headers: `al_hal_ddr*.h`, `al_hal_ddrc_regs.h`, `al_hal_ddr_ctrl_regs_*.h`,
   `al_hal_ddr_phy_regs_alpine_v{1,2}.h`, `al_hal_ddr_jedec_ddr4.h`,
   `al_hal_ddr_utils.h`, `al_hal_common.h`, `al_hal_reg_utils.h`,
@@ -36,6 +39,12 @@ Authored here:
   replacing the HAL's `plat_api/sample/` versions (readl/writel, printf,
   udelay, barriers, memset). Shared with the future eth HAL port.
 - `ddr_cmd.c` — the `ddr` command (`U_BOOT_CMD`).
+- `ddrtrain_cmd.c` + `ddrtrain_blob.S` — the `ddrtrain` command and the
+  `.incbin` of the SRAM stage images (#393, `docs/uboot-ddr-port.md` §6c).
+- `ddrtrain/` — the freestanding SRAM stage (entry, linker script, UART/printf/
+  watchdog runtime, its own plat shim). Not built by kbuild:
+  `scripts/ddrtrain_stage.py` (called by `uboot-build.py`) links it once per
+  SRAM location into the al_ddr obj dir.
 - `Makefile` — obj-y + `AL_DEV_ID=AL_DEV_ID_ALPINE_V2` flag set + include path.
 
 ## Build pin

@@ -18,6 +18,7 @@ Single-source layout (no per-driver plat_api duplication):
 Usage:
   scripts/uboot-build.py            # stage + configure + build, log to tmp/logs
   scripts/uboot-build.py --clean    # distclean + un-stage, then a full rebuild
+  scripts/uboot-build.py --stage-only  # only the ddrtrain SRAM stage (#393)
 
 Disk is tight (~40 GB free). Build goes to an out-of-tree O= dir under tmp/ so a
 single rm reclaims it; --clean also runs distclean and removes staged sources.
@@ -34,6 +35,7 @@ import threading
 import time
 from pathlib import Path
 
+import ddrtrain_stage  # DDR retrain SRAM stage, .incbin'd by `ddrtrain` (#393)
 import stage_hal  # shared Linux al_eth HAL -> build-tree staging (#256)
 
 from _repo import NPROC, build_ident  # -j28 host build parallelism (#146)
@@ -513,6 +515,20 @@ def stamp_ident():
     return 0
 
 
+def build_ddrtrain_stage():
+    """SRAM stage bins into the al_ddr obj dir, where ddrtrain_blob.S incbins them."""
+    try:
+        ddrtrain_stage.build(
+            Path(BUILDDIR) / "board/annapurna/alpine/al_ddr",
+            Path(BUILDDIR) / "ddrtrain",
+            log,
+        )
+    except (RuntimeError, subprocess.SubprocessError) as e:
+        log(f"FAILED: {e}")
+        return 1
+    return 0
+
+
 def build():
     os.makedirs(BUILDDIR, exist_ok=True)
     o = f"O={BUILDDIR}"
@@ -520,6 +536,8 @@ def build():
         log("defconfig FAILED")
         return 1
     if stamp_ident() != 0:
+        return 1
+    if build_ddrtrain_stage() != 0:
         return 1
     rc = run(["make", o, f"-j{NPROC}"])
     binp = os.path.join(BUILDDIR, "u-boot.bin")
@@ -551,6 +569,8 @@ def check_dts_shared():
 
 if __name__ == "__main__":
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    if "--stage-only" in sys.argv:
+        sys.exit(build_ddrtrain_stage())
     if "--clean" in sys.argv:
         clean()
     check_dts_shared()
