@@ -74,16 +74,15 @@ def test_recent_file_is_settling_not_hashed(tree, tmp_path):
     assert fhc.read_attrs(str(f)) is None
 
 
-def test_budget_leaves_backlog_and_resumes(tree, tmp_path):
+def test_budget_spent_walks_nothing_and_resumes(tree, tmp_path):
     for i in range(3):
         f = tree / f"f{i}"
         f.write_bytes(b"x" * (i + 1))
         _old(f, 7200)
     hb = fhc.scan(str(tree), "t", -1, tmp_path / "s")  # budget already spent
-    assert hb["hashed"] == 0 and hb["backlog"] == 3 and not hb["complete"]
-    assert hb["oldest_backlog_age_s"] >= 7000
+    assert hb["hashed"] == 0 and hb["walked"] == 0 and not hb["complete"]
     hb = fhc.scan(str(tree), "t", 60, tmp_path / "s")
-    assert hb["hashed"] == 3 and hb["backlog"] == 0 and hb["complete"]
+    assert hb["hashed"] == 3 and hb["complete"] and hb["cursor"] is None
 
 
 def test_skip_dirs_and_heartbeat_file(tree, tmp_path):
@@ -107,10 +106,11 @@ def test_heartbeat_stall_detection():
         "fresh": 0,
         "settling": 0,
         "errors": 0,
-        "backlog": 0,
-        "oldest_backlog_age_s": 0,
     }
     assert "STALLED" not in fhc.describe_heartbeat(hb, now)
+    hb.update(complete=False, cursor="a/b", lap_started=now - 5000)
+    d = fhc.describe_heartbeat(hb, now)
+    assert "resumes after a/b, lap started 5000s ago" in d
     hb["finished"] = now - 1801
     assert fhc.describe_heartbeat(hb, now).startswith("STALLED")
     assert "never ran" in fhc.describe_heartbeat(None, now)
