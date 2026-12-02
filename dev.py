@@ -1410,6 +1410,14 @@ def cmd_sram_probe(extra: list[str]) -> int:
 
 
 @command(
+    "walk the front-panel LEDs one at a time (bay fault, sfp_1g, logo activity) (scripts/led-demo.py, #329)",
+    kind="action",
+)
+def cmd_led_demo(extra: list[str]) -> int:
+    return _run_script("scripts/led-demo.py", extra)
+
+
+@command(
     "copy /srv data off the Samsung root onto the btrfs mirror, then dry-run verify "
     "(scripts/srv-to-mirror.py)",
     args="[--verify]",
