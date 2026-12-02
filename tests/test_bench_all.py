@@ -30,7 +30,7 @@ def _mod():
 HEALTH_OK = """@@kernel
 7.3.0-rc6-6bd513f+
 @@vermagic
-7.3.0-rc6-6bd513f+ SMP preempt mod_unload aarch64
+al_eth_10g 7.3.0-rc6-6bd513f+ SMP preempt mod_unload aarch64
 @@link
 enp0s1 speed=100 carrier=1 oper=up
 enp0s2 speed=10000 carrier=1 oper=up
@@ -68,6 +68,28 @@ def test_health_clean_box_passes_and_records_link_speed():
 def test_health_vermagic_mismatch_fails():
     bad = HEALTH_OK.replace("7.3.0-rc6-6bd513f+ SMP", "7.3.0-rc5-aaaaaaa SMP")
     assert _health(bad)[0]["health al_eth module"][0] is False
+
+
+def test_health_missing_module_file_is_not_a_literal_modinfo_vermagic():
+    # #315: modinfo's error text was parsed as the vermagic ("modinfo:").
+    bad = HEALTH_OK.replace("al_eth_10g 7.3.0-rc6-6bd513f+ SMP", "al_eth_10g ?")
+    ok, detail = _health(bad)[0]["health al_eth module"]
+    assert not ok and "al_eth_10g vermagic=?" in detail and "modinfo:" not in detail
+
+
+def test_health_no_al_eth_module_loaded_fails_with_reason():
+    bad = HEALTH_OK.replace(
+        "al_eth_10g 7.3.0-rc6-6bd513f+ SMP preempt mod_unload aarch64\n", ""
+    )
+    ok, detail = _health(bad)[0]["health al_eth module"]
+    assert not ok and "no al_eth module loaded" in detail
+
+
+def test_health_ramoops_boot_line_is_not_an_oops():
+    # #315: 'Oops' matched inside 'ramoops'.
+    line = "[    0.0] OF: reserved mem: (2048 KiB) map non-reusable ramoops@92000000"
+    assert _mod().dmesg_trouble(line) == []
+    assert _mod().dmesg_trouble("[ 5.0] Oops: 0000 [#1] SMP")
 
 
 def test_health_carrier_down_fails():

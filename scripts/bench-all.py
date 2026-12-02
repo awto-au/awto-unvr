@@ -8,7 +8,9 @@ Subtests (each is a function taking a Report; metrics land in the snapshot and
 - health: al_eth vermagic vs running kernel, carrier + speed, MAC error
   counters, adaptive RX moderation off (#304), driver-side drops and RX refill shortfalls (#296, #305), kernel-log trouble lines. (test-eth.py's non-throughput half.)
 - eth: bidirectional iperf3, 4 streams, per port (1G, 10G, any USB NIC), bound
-  with SO_BINDTODEVICE (`-B ip%iface`); a plain -B bind picks the wrong NIC (#121).
+  with `--bind-dev` on BOTH ends (box server too: it carries the box->host leg,
+  #315); a plain -B bind picks the wrong NIC (#121). A reading above the link
+  speed FAILs as INVALID.
   Also per al_eth port: UDP/IPv6 with and without a hop-by-hop header, received
   here; a lost header-carrying datagram is a TX checksum-offload fault (#297).
 - crypto: AES-256-XTS via AF_ALG. It binds by generic name, so it measures
@@ -66,9 +68,10 @@ Baselines (bench-history/baseline.json; --idle compares against it):
   - eth 10G, `--bind-dev enp0s2`, 4 streams: 8.59-9.38 Gbit/s, 0 retransmits.
     Stored: 8590 (low end). Taken one direction at a time; this suite runs
     --bidir, so the first attended run may sit lower: re-baseline.
-  - eth 1G: 93.9 Mbit/s. The link partner advertises only 10/100, so the link
-    is 100 Mb/s (not a driver fault).
-  - link speeds: enp0s1 100, enp0s2 10000 Mb/s.
+  - eth 1G: 941 Mbit/s each way from a same-switch host (#351); the 100 Mb/s
+    seen earlier was the switch uplink.
+  - link speeds: enp0s2 10000 Mb/s; enp0s1 stored value is stale, re-baseline
+    at the 1G retest.
 - No stored baseline: crypto, sata, usb. Their checks still FAIL on error.
 - Tolerances: 10% below baseline (eth, --compare's threshold), 20% for dma
   iops (one baseline run; CPU scheduling moves dmatest), 0% for link speed.
@@ -2387,6 +2390,7 @@ echo; echo "@@c1 $(head -1 /proc/stat)"; ds b"""
 # ======== Health (link, MAC counters, kernel log) ========
 
 HEALTH_IFACES = ("enp0s1", "enp0s2")
+HEALTH_MODULES = ("al_eth_1g", "al_eth_10g")  # only the loaded ones are judged
 # Kernel-log lines that mean a driver or the engine is in trouble. Narrower
 # than soak-test.py's list on purpose: an unattended run must not cry wolf.
 DMESG_BAD = re.compile(
@@ -2432,7 +2436,7 @@ def _health_script(mark: str | None) -> str:
     ifs = " ".join(HEALTH_IFACES)
     scan = f"sed -n '/{mark}/,$p'" if mark else "cat"
     return f"""echo '@@kernel'; uname -r
-echo '@@vermagic'; modinfo -F vermagic al_eth_1g 2>&1
+echo '@@vermagic'; for m in {" ".join(HEALTH_MODULES)}; do [ -d /sys/module/$m ] || continue; f=$(modinfo -n $m 2>/dev/null); [ -n "$f" ] || f=$(ls /lib/modules/$(uname -r)/*/$m.ko* /lib/modules/$(uname -r)/*/*/$m.ko* 2>/dev/null | head -n1); echo "$m $([ -n "$f" ] && modinfo -F vermagic "$f" 2>/dev/null || echo '?')"; done
 echo '@@link'; for i in {ifs}; do echo "$i speed=$(cat /sys/class/net/$i/speed 2>/dev/null) carrier=$(cat /sys/class/net/$i/carrier 2>/dev/null) oper=$(cat /sys/class/net/$i/operstate 2>/dev/null)"; done
 echo '@@stats'; for i in {ifs}; do echo "$i $(for c in {" ".join(HEALTH_ERROR_COUNTERS)}; do echo -n "$c=$(cat /sys/class/net/$i/statistics/$c 2>/dev/null) "; done)"; done
 echo '@@coalesce'; for i in {ifs}; do echo "$i $(ethtool -c $i 2>&1 | grep -i 'Adaptive RX')"; done
@@ -2539,12 +2543,20 @@ def judge_health(
     checks: list[tuple[str, bool, str]] = []
     metrics: dict[str, float] = {}
     kernel = sections.get("kernel", "")
-    vermagic = (sections.get("vermagic", "").split() or [""])[0]
+    mods = {}  # "<module> <vermagic> ..." per loaded module; "?" = no .ko found
+    for line in sections.get("vermagic", "").splitlines():
+        parts = line.split()
+        if parts:
+            mods[parts[0]] = parts[1] if len(parts) > 1 else "?"
+    stale = sorted(m for m, v in mods.items() if v != kernel)
     checks.append(
         (
             "health al_eth module",
-            bool(kernel) and vermagic == kernel,
-            f"vermagic={vermagic or '?'} running={kernel or '?'}",
+            bool(kernel) and bool(mods) and not stale,
+            "no al_eth module loaded"
+            if not mods
+            else f"{', '.join(f'{m} vermagic={v}' for m, v in sorted(mods.items()))}"
+            f" running={kernel or '?'}",
         )
     )
     links = parse_link(sections.get("link", ""))
