@@ -84,8 +84,7 @@ Open items:
   `0xfd896000` + 0x100. Not confirmed; the record may carry a flag in the top bit, or a
   different encoding. `pad = 0xf5` here and `0` in every other record, so record 0 is
   structurally different.
-- **NB PLL register field layout is not decoded** (no spec in the GPL HAL). The values are
-  captured verbatim above; that is enough to replay them, not to re-derive them.
+- NB PLL field layout: decoded in §11 (REV1 `al_pll_regs`, GPL HAL).
 
 **Who applies these writes:** not al_boot — `eeprom_preload_parser` only *scans* the records
 to locate the closing marker, and never writes the targets. The targets (NB PLL, PBS regfile,
@@ -252,14 +251,14 @@ conflicting-mapping risk):
 **Byte-identical to what the 0x57 preload script writes** — proving the preload writes are
 applied to hardware, and that nothing reprograms the PLL afterwards.
 
-`reg+0x00` low byte = 27; with the usual NF+1 convention, `100 MHz × 28 / 3` =
-**933.33 MHz** → **DDR4-1866**.
+VCO `100 MHz × 28` = 2800 MHz, NB PLL channel 0 divider 3 → **933.33 MHz** → **DDR4-1866**
+(field decode §11).
 
 Three independent confirmations of 933.33 MHz:
 
 | source | value |
 |---|---|
-| NB PLL `+0x00` low byte 27 → 100 × 28/3 | 933.333 MHz |
+| NB PLL `setup_0` NFM1 27 → VCO 2800, `ch_pair[0]` DIV0 3 (§11) | 933.333 MHz |
 | vendor `live.dts` `nbclk` = `0x37a18808` | 933.333 MHz |
 | measured arch timer, `dmesg` "cp15 timer running at 58.33MHz" (= 933.33/16) | 933.333 MHz |
 
@@ -325,10 +324,10 @@ org       ddr_type            = AL_DDR_TYPE_DDR4
           udimm_addr_mirroring= 0
           ecc_is_supported    = 0
 
-tmg       ref_clk_freq_mhz    = 800          <- al_bootstrap.ddr_pll_freq / 1e6
-          ddr_freq            = AL_DDR_FREQ_1600
-          cl                  = 12
-          cwl                 = 9
+tmg       ref_clk_freq_mhz    = 933          <- NB PLL ch0 kHz*1000 / 1e6 (S2 convention, §7)
+          ddr_freq            = AL_DDR_FREQ_1866
+          cl                  = 13
+          cwl                 = 10
           al                  = 0
           t_ras_min_ps        = 34000
           t_rc_ps             = 47920
@@ -375,8 +374,7 @@ Then publish the handoff the downstream stages read:
 
 Also required, and *not* in this EEPROM:
 - The **NB PLL setup** (§3 records 5-8) — this is what actually sets the DDR rate, and the
-  strap does not. Values captured and live-verified identical; the multiplier/divider fields
-  are partly decoded (low byte of +0x00 = NF-1: 27 -> 100 x 28/3 = 933.33 MHz), the rest not.
+  strap does not. Values captured, live-verified identical, fields decoded (§11).
 - The **DRAM remap** (`al_addr_map_dram_remap_set`) for the 3 GiB + 1 GiB split around the
   MMIO hole. al_boot's job, not the DDR HAL's.
 - Nothing from the `0xBB` GPIO record (disabled) or `0xDD` UART record (absent).
@@ -388,7 +386,7 @@ Also required, and *not* in this EEPROM:
 | item | impact |
 |---|---|
 | Preload record 0 address `0x7f896100` | one write of 17; the other 16 decode cleanly and are live-verified |
-| Full NB PLL field layout (`0xfd860c00`) | the frequency-setting fields are decoded well enough to explain 933.33 MHz; the remaining bits (and `+0x08`..`+0x1c`) are not. Enough to replay, not enough to synthesise another rate — so #29 (overclock) still needs this |
+| NB PLL `ch_pair[0]` DIV1 consumer (233.33 MHz) | §11: field layout decoded; which block channel 1 clocks is not sourced. Moves with any VCO change (#393) |
 | Live `al_ddr_cfg_init` readback cross-check | the `tmg`/`org`/`impedance` above are EEPROM-derived. Reading MR0/1/2/5/6 + MSTR/ADDRMAP off the trained controller would confirm them independently. `0xf0080000` is claimed by `al_mc_edac`, so a raw `/dev/mem` map risks the conflicting-mapping crash seen before — do it from U-Boot, or via a kprobe on the driver's own pointer |
 
 None of these blocks the SPL: option 1 (replay) needs only what is in §8.
@@ -416,3 +414,186 @@ None of these blocks the SPL: option 1 (replay) needs only what is in §8.
 - **The preload region and RSA blob are located.** `docs/overclock-and-caps.md` §3 described
   the caps object's format from the decompile but never found its bytes; they are at
   `0x00e4`/`0x01e4` (§6).
+
+---
+
+## 11. NB PLL decode + 2133 / 2400 values (#393)
+
+Decided: SRAM-stage retrain first ([uboot-ddr-port.md](uboot-ddr-port.md) §6b). The EEPROM
+is written last or never. The values below serve both paths. HAL paths are under
+`tmp/refs/delroth-alpine_hal/` (byte-identical copy in the UBNT GPL kernel).
+
+### Field layout — REV1 `struct al_pll_regs`
+
+- Base: `AL_PLL_BASE(AL_PLL_NB)` = `AL_SB_RING_BASE + 0xb00 + 1*0x100` = `0xfd860c00`
+  (`platform/alpine_v2/include/al_hal_iomap.h:159,318,321`).
+- Revision: REV1.
+  - Live `status_7` (+0x1c) = `0xc0000704`. REVISION_ID [19:16] = 0 (`drivers/ring/al_hal_pll_regs.h:254`).
+  - PLL_LOCK and DIV_LOCK set, FSM state 7.
+  - Alpine V2 compiles only the V1 tables (`al_hal_pll_map.h:68`, `al_hal_pll.c:172`).
+- `setup_0` (+0x00): NFM1 [12:0], NRM1 [21:16], ODM1 [27:24], RELOCK bit 31
+  (`al_hal_pll_regs.h:118-142`). Out = `ref × (NF+1) / ((NR+1)(OD+1))` (`al_hal_pll.c:865-886`).
+- `setup_1` (+0x04): BWADJM1 [11:0], CORE_RESET_EXTEND [14:12], LOCK_USE_NR bit 15,
+  LOCK_COUNT_MAX [31:16] (`al_hal_pll_regs.h:146-158`).
+- `ch_pair[0].cfg` (+0x20): channel 0 in the low half, channel 1 in the high half (`al_hal_pll_regs.h:271-297`).
+  - DIV0 [10:0], HALF b11, RELOCK_REQUEST b12, LAST_IN_SERIES b13, RESET_MASK b14, REF_CLK_BYPASS b15.
+  - DIV1 and its flags: the same layout at [31:16].
+  - Channel freq = PLL out / DIV (`al_hal_pll.c:563-565`).
+- Channel 0 = DDR clock: `ddr_pll_freq = NB PLL ch0` (UBNT GPL U-Boot
+  `board/annapurna-labs/common/al_board.c:48-68`; HAL `services/bootstrap/al_bootstrap.c:59-79`).
+- Live dump 2026-12-02 (`scripts/read-nb-pll.py`, read-only):
+  - `+0x08 0x01000400`, `+0x0c 0x04000010`, `+0x10 0x0201e847`.
+  - `+0x18 0x00000200` (ENSAT, no BYPASS).
+  - `+0x24..+0x3c` all 0 (channels 2-15 off). The window aliases every 0x40.
+
+### Current values decoded
+
+| reg | value | fields | meaning |
+|---|---|---|---|
+| `setup_0` | `0x8000001b` | NFM1 27, NRM1 0, ODM1 0, RELOCK | VCO 2800 MHz = `AL_PLL_FREQ_2800_000 {27,0,0,13}` (`al_hal_pll_map.h:105`) |
+| `setup_1` | `0x1d4cc00d` | BWADJM1 13, CORE_RESET_EXT 4, LOCK_USE_NR 1, LOCK_COUNT_MAX 0x1d4c | bwadj = the table value for nf 27 |
+| `ch_pair[0]` 1st | `0x000c5003` | DIV0 3, RELOCK_REQ, RESET_MASK; DIV1 12 | ch0 = 933.33 MHz, ch1 = 233.33 MHz |
+| `ch_pair[0]` 2nd | `0x000c7003` | + LAST_IN_SERIES | applies the divider change |
+
+- Write order follows the vendor HAL:
+  - `al_pll_freq_set_v1` (`al_hal_pll.c:294-322`).
+  - Then `al_pll_channel_div_set` with reset=0, apply=1 (`al_hal_pll.c:584-663`).
+- The stock S2 does the same in code: `ddr_freq_change_according_to_spd`
+  (`docs/nor-reference/preboot-s2-decompiled.c:677-681`).
+  - Calls: `al_pll_init(0xfd860c00)`, `al_pll_freq_set(enum)`, `al_pll_channel_div_set(ch0, div, 0, 0, apply=1)`.
+  - Its ladder (`:651-675`, literals at S2 `0xf22007dc..0xf22007e8`): 933.33 = enum 0x1e ÷3,
+    666.67 = 0x11 ÷3, 800 = 3 ÷1, 533.33 = 1 ÷1.
+  - The S2's enum is older than the GPL header. Inferred: it is the sorted union of the V1
+    tables (NA, 533.333, 666.666, 800, 916.666, 933.333, 1000, 1062.5, 1200, 1250, 1500, …).
+  - Under that reading: 1→533.333, 3→800, 0x11→2000, 0x1e→2800, so all four ladder rows hold
+    (2800/3, 2000/3). No older header is on hand to confirm it.
+- Correction: the "{ref1,pre2,post28,out6}" in `docs/overclock-and-caps.md` §2 is wrong for this SoC.
+  - It is the REV2/V3 table row (`al_hal_pll_map.h:163`), compiled out on Alpine V2.
+  - The real setup is REV1 NF 28, ch0 ÷3.
+
+### New rates — vendor V1 table + ch0 divider (the S2 method)
+
+| rate | VCO (table row) | `+0x04` | `+0x00` | `+0x20` 1st / 2nd | ch0 MHz | ch1 MHz (DIV1 12) |
+|---|---|---|---|---|---|---|
+| 1866 (now) | 2800 `{27,0,0,13}` `:105` | `0x1d4cc00d` | `0x8000001b` | `0x000c5003` / `0x000c7003` | 933.33 | 233.33 |
+| **2133** | 3200 `{31,0,0,15}` `:107` | `0x1d4cc00f` | `0x8000001f` | `0x000c5003` / `0x000c7003` | 1066.67 | 266.67 |
+| **2400** | 2400 `{23,0,0,11}` `:101` | `0x1d4cc00b` | `0x80000017` | `0x000c5002` / `0x000c7002` | 1200.00 | 200.00 |
+
+- `setup_1` upper bits are kept from the live value. Only BWADJM1 changes (= the table bwadj).
+- 3200 is the top of the 100 MHz V1 table. 3600/3 = 1200 would be off-table, so 2400 uses VCO 2400 ÷2.
+- Alt 2400: table row `AL_PLL_FREQ_1200_000 {23,0,1,11}` (`:91`, OD=2) with DIV0 1. Same VCO;
+  the stock-shaped ÷2 is preferred.
+- **Unknown:** what ch1 (DIV1) clocks.
+  - Keeping DIV1 12 moves it +14 % (2133) / −14 % (2400).
+  - DIV1 14 (228.57) / 10 (240.0) would keep it within 3 %. No source picks between them.
+- NB clock = ch0: al_boot divides ch0 by 16 for the system counter (below).
+  - The NB fabric, CCU, GIC and DDR controller move with it.
+  - SB peripherals (UART, PCIe/SATA/eth/USB) run from `sb_clk` (SB PLL, strap: 500 MHz).
+  - Not proven per-block.
+
+### SPD patch (EEPROM path only; the SRAM stage feeds `tmg` directly)
+
+- Source: Samsung K4A8G165WB datasheet Rev 1.6
+  (`/vendors/samsung/sources/k4a8g165wb-datasheet/DS_K4A8G165WB_BC_I.pdf`):
+  - T1 p.4: `-BCRC` = DDR4-2400 17-17-17. T2 p.4: speed-bin summary.
+  - T33 p.33: DDR4-2133. T34 p.34: DDR4-2400.
+  - T53 p.57: timing parameters (x16 = 2 KB page).
+- Encoding: MTB 125 ps, signed FTB 1 ps, `MTB = floor(ps/125)` (same convention as the stock image).
+- CRC = `jedec_crc16` over SPD `0x00-0x7d`.
+
+| SPD byte (EEPROM addr) | field | stock 1866 | 2133 | 2400 | source |
+|---|---|---|---|---|---|
+| 0x12 (0x452) / 0x7d (0x4bd) | tCKAVGmin | 08/47 = 1071 | 07/3f = 938 | 06/53 = 833 | T2 |
+| 0x14-0x17 (0x454) | CAS mask | f8 00 00 00 = CL10-14 | f8 0f 00 00 = CL10-18 | same | T34 "Supported CL 10-18" |
+| 0x18/0x7b, 0x19/0x7a, 0x1a/0x79 | tAA / tRCD / tRP | 6f/2d = 13920 | 71/23 = 14160 | same | T34 |
+| 0x1b, 0x1c (0x45b) | tRAS | 11, 10 = 34000 | 11, 00 = 32000 | same | T34 |
+| 0x1d (0x45d) / 0x78 | tRC | 7f/2d = 47920 | 71/23 = 46160 | same | T34 |
+| 0x28 (0x468) / 0x75 | tCCD_L | 2a/69 = 5355 | 2d/00 = 5625 | 28/00 = 5000 | T53 |
+| 0x7e-0x7f (0x4be) | CRC block 1 | `0xfbbc` | **`0xcedb`** | **`0x413c`** | computed |
+
+- Already the 2 KB-page values for 2133/2400 (T53), unchanged:
+  - tFAW 30000, tRRD_S 5300, tRRD_L 6400.
+  - tRFC1/2/4 350000/260000/160000.
+- Block-2 CRC stays `0x0000` (block untouched).
+- Both images use the part's own 2400-bin tAA, 14.16 ns. S2 `ddr_cl_solve` = ceil(tAA/tCK)
+  → CL16 @2133, CL17 @2400. CL15 @2133 is "optional" in T34 and needs tAA 13.75 ns.
+- The S2 accepts the PLL rate only if SPD tCKmin ≤ tCK; otherwise it downshifts the PLL
+  ([ddr-config-reverse.md](ddr-config-reverse.md) §2a). The EEPROM path must change PLL and SPD together.
+- The preload records (`0x00c-0x0d7`) are outside the RSA-signed caps object (`0x0e4`, §6).
+  Whether anything checks them is not established.
+- Computed with a scratch script against `docs/nor-reference/ddr-config-eeprom-0x57-8k.bin`
+  (sha256 `743408d2…6772fe`). The stock CRC recomputes to the stored `0xfbbc`.
+
+### `tmg` for `al_ddr_init` (SRAM-stage path)
+
+- `ref_clk_freq_mhz` = NB ch0 MHz as an integer: the S2 sets `ddr_pll_freq/1e6`
+  ([ddr-s2-parser-analysis.md](ddr-s2-parser-analysis.md) row 2).
+- nCK below = HAL `al_ddr_ps_to_ck_rnd_up` (`ddr/src/al_hal_ddr_init_alpine_v2.c:5231`).
+
+| field | 2133 | 2400 |
+|---|---|---|
+| `ref_clk_freq_mhz` | 1066 | 1200 |
+| `ddr_freq` | `AL_DDR_FREQ_2133` | `AL_DDR_FREQ_2400` |
+| `cl` / `cwl` / `al` | 16 / 11 / 0 | 17 / 12 / 0 |
+| `t_rcd_ps` / `t_rp_ps` | 14160 (16 nCK) | 14160 (17) |
+| `t_ras_min_ps` | 32000 (35) | 32000 (39) |
+| `t_rc_ps` | 46160 (50) | 46160 (56) |
+| `t_faw_ps` | 30000 (32) | 30000 (36) |
+| `t_rrd_ps` (tRRD_L) / `t_rrd_s_ps` | 6400 (7) / 5300 (6) | 6400 (8) / 5300 (7) |
+| `t_ccd_ps` (tCCD_L) | 5625 (6) | 5000 (6) |
+| `t_rfc_min_ps` / `t_rfc2_ps` / `t_rfc4_ps` | 350000 / 260000 / 160000 | same |
+
+- CWL comes from the S2 `ddr4_cwl_from_tck` ladder (§7): tCK 938 → 11, 833 → 12.
+  These are the lowest JEDEC CWL per bin (datasheet p.4: 11,14 @2133; 12,16 @2400).
+- tWR / tWTR / tRTP are hardcoded for DDR4 in the HAL (15 / 7.5 / 7.5 ns, `:1134-1169`), not in `tmg`.
+  tWR → 16 nCK @1066, 18 @1200.
+- 1067 instead of 1066 adds one nCK to tWR and tCCD_L (more conservative). 1066 matches the
+  stock S2 convention and is exact at tCK 937.5 ps.
+- `org`, `addrmap`, `impedance_ctrl`, `misc`: unchanged from §8.
+- Live 1866 MRs (`ddr info`, #80): MR0 `0x0421` = CL13 WR14, MR2 `0x0008` = CWL10,
+  MR6 `0x0419` = tCCD_L 5 nCK. Repeat the same readback after a retrain.
+
+### Arch timer coupling
+
+- al_boot sets CNTFRQ from the running PLL.
+  - `FUN_0102f320` reads NB ch0 and computes `ddr_pll_freq >> 4`.
+  - It writes that to CNTFRQ (`mcr p15`, `FUN_0102f0ec`) and to NB `system_counter.cnt_base_freq`
+    (+0x1004) (`docs/nor-reference/preboot-alboot-decompiled.c:24491-24513`).
+  - Its AArch64 EL3 agent then copies `cnt_base_freq` → `cntfrq_el0` on each CPU
+    (`preboot-alboot-a64agent-decompiled.c:327-328,2928`).
+  - Check: 933333 kHz × 1000 >> 4 = 58333312, the live DT / dmesg value.
+- Counter tick = NB clock / (1 + `cnt_control.SCALE`) (`al_hal_nb_regs_v1_v2.h:1490-1496`).
+  Stock U-Boot fixes up the DT timer `clock-frequency` with the same formula
+  (UBNT GPL `board/annapurna-labs/alpine_ubnt/board.c:1822-1828`).
+- Our DTs set no timer frequency (`dts/alpine-v2.dtsi:93-99`,
+  `uboot-port/arch/dts/awto-alpine-v2-unvr-uboot.dts:64-68`). Linux and U-Boot read `CNTFRQ_EL0`.
+  awto-uboot sets no `COUNTER_FREQUENCY`.
+- New CNTFRQ: 2133 → 1066666000 >> 4 = **66666625 Hz**; 2400 → **75000000 Hz**.
+- **EEPROM path:** nothing in our tree changes. al_boot re-derives CNTFRQ from the PLL at boot.
+- **In-session SRAM path:** CNTFRQ stays 58333312 while the counter ticks 14 % / 29 % faster.
+  - awto-uboot and Linux run at EL2 ([boot-select.md](boot-select.md)). CNTFRQ_EL0 is writable
+    only at the highest EL, so they cannot fix it.
+  - The SRAM stage must time its delays from the new tick rate, not CNTFRQ.
+  - A boot after the retrain needs `clock-frequency` on the `arm,armv8-timer` node (the stock
+    fixup above). Without it, all timekeeping runs fast.
+
+### 0x57 EEPROM — physical part (SOIC-clip recovery)
+
+- **U5, Atmel AT24C64** (`ATMLH / 64DM CN / 2002 7P6`), **SOIC-8**, by the SoC edge
+  ([components.md](components.md) row U5, photo `docs/photos/20260816_225217.jpg`).
+- Test pads TP9, TP10, TP18-TP20, TP47, TP250 are nearby (components.md test-point table).
+- Matches the driver: `at24 0-0057: 8192 byte 24c64 EEPROM, writable` (§1).
+- Not checked:
+  - A2-A0 strapping (0x57 needs 111).
+  - The WP pin.
+  - That U5 is the only 24C64. U6 (SOIC-8, illegible) is unread.
+- Clip use: the bus is shared with the SoC (i2c-pld), so read with the board unpowered and the
+  clip supplying VCC. Whether that back-powers other parts on the rail is unknown.
+
+### Still unknown
+
+- The NB PLL ch1 consumer (233.33 MHz now).
+- Whether the BootROM integrity-checks the preload records (`0x00c-0x0d7`).
+- `tmp/refs` holds no other Alpine V2 board EEPROM dump or preload script.
+  CCR2004 is Alpine V3: REV2/3 PLL, other tables.
+- Real margins at 2133/2400 need the SRAM-stage BIST.

@@ -202,7 +202,7 @@ Prereq: Stage-1 chainload U-Boot builds ✅ (`uboot-port-plan.md` §9). DDR work
 - **S1 params:** freeze `al_ddr_init_cfg` for our board from SPD (§Params src 1) + live readback
   (src 2). Store as `board/annapurna/alpine/alpine_ddr_cfg.c`.
 - **S2 SPL skeleton:** `CONFIG_SPL` running from SoC SRAM (`AL_LL_SRAM_BASE 0xf2000000`, S2 link
-  base 0xf2200000). SPL does: minimal clock/PLL (Annapurna `pll_init.c` + `al_pll_init`), then
+  base 0xf2200000; §6b). SPL does: minimal clock/PLL (Annapurna `pll_init.c` + `al_pll_init`), then
   `al_ddr_init(&cfg)`, then load U-Boot-proper to 0x1100000.
 - **S3 wire HAL into SPL:** compile `al_hal_ddr_init_alpine_v2.c` + `al_hal_ddr_alpine_v2.c` +
   `al_hal_ddr.c` + reg headers with `AL_DEV_ID=AL_DEV_ID_ALPINE_V2`. Shim `al_hal_reg_utils`/
@@ -244,6 +244,92 @@ and the persistent thing is backed up. Layered, weakest failure to worst:
 
 Staged progression, each step BIST-gated: **1866 (SPD-validated) → 2133 → 2400** (reclaim the
 K4A8G165WB-BCRC die's marked bin the SPD capped) → push until BIST fails, record the margin.
+
+## 6b. SRAM-stage retrain — facts for the first build (#393)
+
+PLL values, `tmg` per rate and the CNTFRQ coupling: [ddr-eeprom-0x57.md](ddr-eeprom-0x57.md) §11.
+HAL paths below are under `tmp/refs/delroth-alpine_hal/`.
+
+### SRAM on AL-324
+
+| region | base | size | source | status |
+|---|---|---|---|---|
+| LL SRAM | `0xf2000000` | 256 KiB | `platform/alpine_v2/include/al_hal_iomap.h:74-75` | no user in stock or our code; never read on this box |
+| "ADV_ETH" SRAM | `0xf2200000` | 1 MiB | `al_hal_iomap.h:76-77` | **stock S2 executes here** (link base, [nor-boot-chain.md](nor-boot-chain.md)) |
+| PBS int-mem SRAM | `0xfbff4000` | small | `al_hal_iomap.h:344,353-363` | DEV_INFO / shared_params / EL3 agent; not for code |
+
+- `0xf2200000` is the proven choice. The S2 runs from it *across an NB PLL relock*: it calls
+  `al_pll_freq_set` + `al_pll_channel_div_set` on `0xfd860c00` from there
+  (`docs/nor-reference/preboot-s2-decompiled.c:677-681`).
+- The HAL calls it eth SRAM: unit 0 at `0xf2200000`, unit 2 at `0xf2280000`, 416 KiB each
+  (`al_hal_iomap.h:80-85`).
+  - Nothing in our tree or the HAL `.c` files references `AL_ETH_SRAM_*`.
+  - Whether the full 1 MiB is contiguous RAM (the gaps `0x68000-0x7ffff`, `0xe8000-0xfffff`) is not known.
+- Size budget: the whole stock S2 (`al_ddr_init` + SPD + PLL + UART) is 25,044 B of Thumb-2.
+  AArch64 output will be larger; measure on first build.
+- **First check, from awto-uboot** (a fault there aborts U-Boot, not Linux): `md`/`mw` on
+  `0xf2000000` and over `0xf2200000-0xf22fffff`.
+- U-Boot maps all of `0xf00a0000-0xffffffff` as Device + PXN/UXN
+  (`uboot-port/board/annapurna/alpine/alpine.c:78-83`). To jump into SRAM: add a Normal,
+  executable region for it, or turn the MMU and caches off first.
+
+### DRAM during `al_ddr_init` — contents do not survive
+
+- `al_ddr_reset` holds the DDRC, PUB and PHY in reset for 100 µs (`ddr/src/al_hal_ddr_init_alpine_v2.c:4002-4021`).
+- Controller init re-runs DRAM `RESET_n` (`INIT1.dram_rstn_x1024`, `:2083`) and the PUB `PIR` init (`:3975`).
+- Training (`al_ddr_phy_training`, `:4656`) writes PHY data-training patterns to DRAM.
+  - The HAL never programs `DTAR0-2` (no writes to `dtar[]`), so the target is the PUB reset
+    default. That default is not in any source we hold.
+- Refresh stops for the whole sequence. #244 showed a refresh stall alone hangs the box.
+- **Treat all DRAM as lost.** awto-uboot cannot retrain in place: its code, stack, heap and
+  the console buffer are in DRAM.
+- What stays outside DRAM:
+  - The DRAM remap and NB config live in NB `global` registers, not in `ddrc_hold_reset`.
+    Expected to survive; verify by readback.
+  - The UART is on the SB (`sb_clk` 500 MHz), so the console survives the NB relock.
+
+### Minimal call sequence
+
+Mirrors S2 `ddr_bringup_orchestrator` ([ddr-s2-parser-analysis.md](ddr-s2-parser-analysis.md)),
+minus SPD parsing: `tmg` comes in pre-computed.
+
+In awto-uboot (DRAM), before the jump:
+1. Quiesce every DMA master U-Boot started (al_eth, AHCI, xHCI/USB, PCIe). Secondary CPUs are
+   already parked in the EL3 agent ([boot-select.md](boot-select.md)).
+2. Arm the SP805 watchdog (`0xfd88c000`, §6a item 3). It is on the SB, so it survives the relock.
+3. Copy the stage image + `al_ddr_init_cfg` to SRAM, flush the D-cache, disable MMU/caches
+   (or map SRAM executable), then branch.
+
+In the SRAM stage (stack in SRAM, no DRAM access):
+1. Program the NB PLL: the REV1 `al_pll_freq_set_v1` order, then `al_pll_channel_div_set(ch0, div, reset=0, apply=1)`.
+   Poll `status_7` PLL_LOCK, then DIV state 6/7. Values in ddr-eeprom-0x57.md §11.
+2. `al_ddr_init(&cfg)` with the rate's `tmg` (`:5552`). Returns <0 on a training failure:
+   print it, then fall to the watchdog.
+3. Gate the result:
+   - `al_ddr_cfg_init`, then `al_ddr_phy_datx_bist` in DRAM mode (§5).
+   - `al_ddr_phy_training_results_print`.
+   - An SRAM-resident walking/LFSR memtest over a few MiB.
+4. Report on the UART. Then either:
+   - first milestone: watchdog reset (nothing persistent touched); or
+   - next: copy a u-boot.bin stashed in SRAM back to `0x1100000` and jump. This needs the 1 MiB
+     region to be contiguous, and a DT timer `clock-frequency` fixup (CNTFRQ is stale, §11).
+- Timing inside the stage: HAL `al_udelay` through the shim uses the arch counter. That counter
+  runs 14 % / 29 % fast at 2133 / 2400 against the stale CNTFRQ. Scale by the new NB/16 or use an SB timer.
+
+### Reuse from `uboot-port/board/annapurna/alpine/` (#65, #80)
+
+| have | file | role in the stage |
+|---|---|---|
+| ✅ | `al_ddr/al_hal_ddr.c`, `al_ddr/al_hal_ddr_alpine_v2.c` | `al_ddr_cfg_init`, BIST, training-results print |
+| ✅ | `al_ddr/al_hal_ddr*.h`, `al_hal_ddr_phy_regs_alpine_v2.h`, `al_hal_ddr_ctrl_regs_*.h`, `al_hal_nb_regs_v1_v2.h`, `al_hal_ddr_jedec_ddr4.h` | register maps |
+| ✅ | `drivers/net/al_hal_shim/` | plat shim; needs a no-printf/SRAM build of `al_udelay` / `al_dbg` |
+| ✅ | `al_cpupll.c` `pll_program()` | the same REV1 sequence for the CPU PLL; generalise the base, add the ch0 divider write |
+| ✅ | `al_ddr/Makefile` `AL_DEV_ID` pin | reuse as-is |
+| ❌ | `al_hal_ddr_init_alpine_v2.c` (178 KB src), `al_hal_ddr_init.h`, `al_hal_ddr_common.h`, `al_hal_ddr_jedec_ddr3.h` | copy verbatim from the HAL (`ddr/src`, `ddr/include`) |
+| ❌ | SRAM-linked stage binary + entry stub | new: own link script at the SRAM base, no relocation, no DM |
+| ❌ | `al_ddr_init_cfg` for ea16 | from ddr-eeprom-0x57.md §8 (`org`/`addrmap`/`impedance`/`misc`) + §11 (`tmg`) |
+
+- `ddr bist` from the prompt stays refused (#244). The stage is the only place BIST runs in DRAM mode.
 
 ## 7. Dependencies to port alongside DDR
 - **PLL/clock** before DDR: Annapurna `board/annapurna-labs/common/pll_init.c` + `al_pll_init`

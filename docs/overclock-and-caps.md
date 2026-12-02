@@ -140,9 +140,10 @@ in several places. Same HAL, same registers. **[P]**
 
 ## 2. DRAM overclock
 
-**Current:** DDR4-**1866**, NB PLL = **933.33 MHz** {ref1,pre2,post28,out6}. **[P]**
-Confirmed three ways (2026-09-04, #67): live NB PLL `0xfd860c00` = `0x8000001b`, low byte
-27 ⇒ 100 MHz × 28/3 = 933.33 (`scripts/read-nb-pll.py`); DT `nbclk`=`0x37a18808` (933.33 MHz); and U-Boot writes
+**Current:** DDR4-**1866**, NB PLL = **933.33 MHz** = REV1 VCO 2800 (NF 28) / ch0 ÷3
+([ddr-eeprom-0x57.md](ddr-eeprom-0x57.md) §11). **[P]**
+Confirmed three ways (2026-09-04, #67): live NB PLL `0xfd860c00` = `0x8000001b`, NFM1
+27 ⇒ 100 MHz × 28 = 2800, `+0x20` DIV0 3 ⇒ 933.33 (`scripts/read-nb-pll.py`); DT `nbclk`=`0x37a18808` (933.33 MHz); and U-Boot writes
 `arm,armv8-timer clock-frequency = ddr_pll_freq/(1+scale)` = 58.33 MHz with scale=15 ⇒
 ddr_pll_freq=933.33 MHz (`board.c` `ft_board_setup`). DDR data rate = 2× clock.
 
@@ -169,12 +170,14 @@ constraint, not just a DRAM-margin question).
 
 ### NB PLL register table (NB PLL @ `0xfd860c00`)
 
-| target | {ref,pre,post,out} | setup_0 @ `0xfd860c40` |
-|---|---|---|
-| 1866 (now) | {1,2,28,6} | `0x0106001c` |
-| 2133 | {1,2,26,5} | `0x0105001a` |
-| 2400 | {1,2,24,4} | `0x01040018` |
-| 2600 | {1,2,26,4} | `0x0104001a` |
+REV1 layout (the earlier `{ref,pre,post,out}` table here was the REV2 encoding, compiled out
+on Alpine V2, and is removed). Full decode + sources: [ddr-eeprom-0x57.md](ddr-eeprom-0x57.md) §11.
+
+| target | `+0x04` setup_1 | `+0x00` setup_0 | `+0x20` ch_pair[0] (2 writes) |
+|---|---|---|---|
+| 1866 (now) | `0x1d4cc00d` | `0x8000001b` | `0x000c5003`, `0x000c7003` |
+| 2133 | `0x1d4cc00f` | `0x8000001f` | `0x000c5003`, `0x000c7003` |
+| 2400 | `0x1d4cc00b` | `0x80000017` | `0x000c5002`, `0x000c7002` |
 
 ### WHERE — boot only, not runtime
 
@@ -267,7 +270,7 @@ All strap-driven, from `boot_strap` @ `0xfd8a8110` (read-only reflection): **[P]
 |---|---|
 | SB_RING base | `0xfd860000` |
 | SB PLL setup_0 | `0xfd860b40` |
-| NB PLL setup_0 / status_7 / ch0 | `0xfd860c40` / `0xfd860c1c` / `0xfd860c20` |
+| NB PLL setup_0 / setup_1 / status_7 / ch_pair[0] | `0xfd860c00` / `0xfd860c04` / `0xfd860c1c` / `0xfd860c20` (`+0x40` is a mirror) |
 | CPU PLL setup_0 / status_7 / ch0 / setup_6 | `0xfd860d40` / `0xfd860d1c` / `0xfd860d20` / `0xfd860d58` |
 | thermal sensor | `0xfd860a00` |
 | PBS regfile base | `0xfd8a8000` |
