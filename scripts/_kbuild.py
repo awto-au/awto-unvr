@@ -27,6 +27,7 @@ ENV = dict(os.environ, ARCH="arm64", CROSS_COMPILE=CROSS)
 
 # al_eth is two .ko's (#131: one per PCI ID, so udev's per-device modprobes never race).
 # al_reboot: the only working reset on AL-324 (#51). ubnt_hdd_pwrctl, al_nand: #208.
+# ata_ledtrig: per-bay SATA activity LED triggers (#329).
 OOT_MODULES = (
     "al_eth",
     "al_dma",
@@ -36,6 +37,7 @@ OOT_MODULES = (
     "al_reboot",
     "ubnt_hdd_pwrctl",
     "al_nand",
+    "ata_ledtrig",
 )
 
 IH_MAGIC, IH_OS_LINUX, IH_ARCH_ARM64, IH_TYPE_KERNEL, IH_COMP_NONE = (

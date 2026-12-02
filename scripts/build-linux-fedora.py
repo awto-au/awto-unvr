@@ -603,6 +603,10 @@ def configure():
         "CONFIG_USB_SERIAL_SIMPLE=m",
         "CONFIG_USB_SERIAL_CP210X=m",
         "CONFIG_USB_ACM=m",
+        # #329: ata_ledtrig hooks the ata_qc_issue tracepoint; bay LEDs are gpio-leds.
+        "CONFIG_TRACEPOINTS=y",
+        "CONFIG_LEDS_TRIGGERS=y",
+        "CONFIG_LEDS_GPIO=m",
         # #258: the build's own identity. olddefconfig has been seen to drop
         # a --set-str, and a silently-empty LOCALVERSION puts us straight
         # back to "every build looks identical".
