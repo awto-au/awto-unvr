@@ -1365,6 +1365,16 @@ def cmd_io_tune(extra: list[str]) -> int:
 
 
 @command(
+    "write awto-uboot into NAND from running Linux, no console: checks, backup, erase, write, "
+    "readback + ECC verify (scripts/flash-uboot-linux.py)",
+    args="[--go]",
+    kind="action",
+)
+def cmd_flash_uboot_linux(extra: list[str]) -> int:
+    return _run_script("scripts/flash-uboot-linux.py", extra)
+
+
+@command(
     "find which local serial adapter is wired to woomera's console (scripts/find-console.py)",
     kind="query",
 )
