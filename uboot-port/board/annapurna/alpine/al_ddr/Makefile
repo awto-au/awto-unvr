@@ -7,6 +7,13 @@ obj-y += al_hal_ddr.o
 obj-y += al_hal_ddr_alpine_v2.o
 obj-y += al_hal_sys_fabric_utils.o
 obj-y += ddr_cmd.o
+obj-y += ddrtrain_cmd.o ddrtrain_blob.o
+
+# SRAM retrain stage (#393): built by scripts/ddrtrain_stage.py into this obj
+# dir before the make; missing bins fail the build here, not at run time.
+AFLAGS_ddrtrain_blob.o += -DDDRTRAIN_BIN_ETH=\"$(obj)/ddrtrain_stage_eth.bin\"
+AFLAGS_ddrtrain_blob.o += -DDDRTRAIN_BIN_LL=\"$(obj)/ddrtrain_stage_ll.bin\"
+$(obj)/ddrtrain_blob.o: $(obj)/ddrtrain_stage_eth.bin $(obj)/ddrtrain_stage_ll.bin
 
 # The HAL is multi-SoC via AL_DEV_ID; pin the whole subset to Alpine V2 (AL-324)
 # so the header aliases al_ddr_* -> _al_ddr_* and only the V2 struct layout /

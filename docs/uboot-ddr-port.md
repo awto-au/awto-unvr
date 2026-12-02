@@ -325,11 +325,65 @@ In the SRAM stage (stack in SRAM, no DRAM access):
 | ✅ | `drivers/net/al_hal_shim/` | plat shim; needs a no-printf/SRAM build of `al_udelay` / `al_dbg` |
 | ✅ | `al_cpupll.c` `pll_program()` | the same REV1 sequence for the CPU PLL; generalise the base, add the ch0 divider write |
 | ✅ | `al_ddr/Makefile` `AL_DEV_ID` pin | reuse as-is |
-| ❌ | `al_hal_ddr_init_alpine_v2.c` (178 KB src), `al_hal_ddr_init.h`, `al_hal_ddr_common.h`, `al_hal_ddr_jedec_ddr3.h` | copy verbatim from the HAL (`ddr/src`, `ddr/include`) |
-| ❌ | SRAM-linked stage binary + entry stub | new: own link script at the SRAM base, no relocation, no DM |
-| ❌ | `al_ddr_init_cfg` for ea16 | from ddr-eeprom-0x57.md §8 (`org`/`addrmap`/`impedance`/`misc`) + §11 (`tmg`) |
+| ✅ | `al_hal_ddr_init_alpine_v2.c` (178 KB src), `al_hal_ddr_init.h`, `al_hal_ddr_common.h`, `al_hal_ddr_jedec_ddr3.h` | copied verbatim into `al_ddr/` (§6c) |
+| ✅ | SRAM-linked stage binary + entry stub | `al_ddr/ddrtrain/` (§6c) |
+| ✅ | `al_ddr_init_cfg` for ea16 | `al_ddr/ddrtrain/stage.c` from §8 + §11 |
 
 - `ddr bist` from the prompt stays refused (#244). The stage is the only place BIST runs in DRAM mode.
+
+## 6c. `ddrtrain` — milestone 1 build (#393)
+
+Code: `uboot-port/board/annapurna/alpine/al_ddr/ddrtrain_cmd.c` (command), `al_ddr/ddrtrain/` (stage), `scripts/ddrtrain_stage.py` (stage build, run by `build-uboot`).
+
+### Use (at `awto-nas#`)
+```
+ddrtrain regs                     # gate regs only: eth0 adapter, BIG_SRAM_EN, PBS LL PASW, NB PLL, CNTFRQ
+ddrtrain probe eth|ll             # open the SRAM, write/read one word per 4 KiB (hang = SRAM not usable)
+ddrtrain 1866|2133|2400 [eth|ll] [hold] [mib N]
+```
+- Run order: `regs` → `probe eth` → `1866` (replay proves the path) → `2133` → `2400`.
+- Default location `eth` (`0xf2200000`). `ll` refuses while the PBS LL PASW `WIN_SIZE` is 0.
+- `mib N`: LFSR memtest size at `0x01000000`, default 4, max 256.
+- `hold`: stop the SP805 at the end and spin. Recovery is `./dev.py power-cycle`.
+- Without `hold`, the run ends in an SP805 reset, which boots the stock chain at the 1866 strap/EEPROM rate.
+
+### Sequence
+- U-Boot side:
+  1. `eth_halt`, `usb_stop`, `dm_remove_devices_active`, `al_eth_flr_all`.
+  2. Open the SRAM. For eth, use the vendor `al_dram_margins_agent_init` order: eth0 adapter power-up if `ADAPTER_DIS`, then `BIG_SRAM_EN=3`.
+  3. Copy with 64-bit stores, then verify by readback. Write params at `+0x40`.
+  4. Measure the SP805 clock against the arch timer over 1 ms, then arm it.
+  5. `dcache_disable`, `icache_disable`, then branch.
+- Stage side (MMU off, I-cache on):
+  1. `al_ddr_cfg_init`, then hold the DDRC/PUB/PHY in reset.
+  2. NB PLL REV1 relock + ch0 divider (§11 values).
+  3. Set the counter tick to `ch0 / (1 + cnt_control.SCALE)`.
+  4. `al_ddr_init`, then the training results, MR0-6, DATX BIST (DRAM mode, LFSR) and the 2-pass LFSR memtest.
+  5. Print `ddrtrain: RESULT PASS|FAIL`, then reset (or hold).
+- Any exception prints ESR/ELR/FAR from the stage's own vectors, then resets.
+
+### Watchdog = stall timer
+- The stage pets the SP805 on every UART char and every 256 KiB of memtest. A reset fires 375 ms after the last pet.
+  - SP805 behaviour: it resets on the 2nd expiry, so LOAD = stall / 2.
+- The longest silent phase is `al_ddr_init`. Its bound:
+  - Stock S2 `SPD I2C Address: 57` → `Executing next!` = 297 ms on 5 boots (`tmp/logs/unvr-console.log.1`, 2026-12).
+  - That span covers `al_ddr_init` plus the SPI load of stage 3, so it is an upper bound.
+  - × 1.25 = 371 → **375 ms**.
+- The stage prints `al_ddr_init` time and the PLL/divider lock times. Tighten from those.
+
+### Build facts (2026-12-02 build)
+- Stage: 38,296 B image; 71,088 B footprint including a 32 KiB stack. Same for both link addresses. Fits LL (256 KiB) and eth unit 0 (416 KiB).
+- `al_ddr_init` alone is 13.6 KB (inlined).
+- u-boot.bin: 930,472 B. The NAND partition is 1 MiB (`flash-uboot-linux.py` `PART_SIZE`).
+
+### Open
+- The SRAM is unusable from Linux: both regions hung woomera on one `/dev/mem` access. What gates them: #393 comments.
+  `probe` is the first test.
+- Secondaries are parked in the EL3 agent, which lives in DRAM (`0x1000`). DRAM is destroyed under them.
+  - A wake-up (SEV, IRQ) runs garbage.
+  - Nothing in the stage sends SEV or unmasks IRQs.
+- Whether NB `global` (remap, `cnt_control`) survives the DDRC reset: the stage reads `SCALE` after the relock. Remap is not checked.
+- §8's `addrmap` / `impedance` are EEPROM-derived and not read back from the live controller (§9).
 
 ## 7. Dependencies to port alongside DDR
 - **PLL/clock** before DDR: Annapurna `board/annapurna-labs/common/pll_init.c` + `al_pll_init`
