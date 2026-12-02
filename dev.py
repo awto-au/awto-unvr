@@ -1365,6 +1365,14 @@ def cmd_io_tune(extra: list[str]) -> int:
 
 
 @command(
+    "find which local serial adapter is wired to woomera's console (scripts/find-console.py)",
+    kind="query",
+)
+def cmd_find_console(extra: list[str]) -> int:
+    return _run_script("scripts/find-console.py", extra)
+
+
+@command(
     "runtime CPU PLL overclock on woomera: status, set MHZ (plan; --go writes), bench (scripts/cpu-pll.py, #29)",
     args="status | set MHZ [--go] | bench | install MHZ | uninstall",
     kind="action",
