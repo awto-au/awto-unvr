@@ -15,8 +15,11 @@
  */
 
 #include <linux/clk.h>
+#include <linux/atomic.h>
 #include <linux/completion.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/fs.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/ktime.h>
@@ -27,17 +30,32 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/seq_file.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/string.h>
+#include <linux/uaccess.h>
 
 #include "al_hal_nand.h"
 
 #define AL_NAND_NAME "al-nand"
 
-/* Highest ONFI SDR timing mode this driver will drive the device at. The DT
- * carries max-onfi-timing-mode=<1>; this is the compiled ceiling to match. */
-#define AL_NAND_MAX_ONFI_TIMING_MODE 1
+/* ONFI SDR modes 0-5: the rows of al_nand_timing_params_set()'s table. */
+#define AL_NAND_ONFI_MODES 6
+
+/* tWC_min (ns) per ONFI SDR mode, from the ONFI SDR timing-mode table; the
+ * same values as onfi_sdr_timings[] in drivers/mtd/nand/raw/nand_timings.c. */
+static const u16 al_nand_onfi_twc_ns[AL_NAND_ONFI_MODES] = {
+	100, 45, 35, 30, 25, 20
+};
+
+/* Cap on the ONFI mode (#275): param, else DT max-onfi-timing-mode, else none
+ * (the core then starts at the chip's best reported mode). */
+static int max_timing_mode = -1;
+module_param(max_timing_mode, int, 0444);
+MODULE_PARM_DESC(max_timing_mode,
+		 "Highest ONFI SDR timing mode 0-5; -1 = DT max-onfi-timing-mode, absent = chip's best");
 
 /* Below this many zero bits across the whole OOB, treat the page as erased.
  * BCH reports an uncorrectable error on an all-0xff page, so without this an
@@ -72,9 +90,6 @@
  */
 #define AL_NAND_DATA_OUT_MARGIN_NUM 5
 #define AL_NAND_DATA_OUT_MARGIN_DEN 4
-
-/* ONFI SDR mode 0 tWC_min (ps): the slowest, until setup_interface() runs. */
-#define AL_NAND_TWC_MODE0_PS 100000
 
 /*
  * Device ready/busy poll - a FIFO containing a WAIT_FOR_READY entry.
@@ -131,9 +146,12 @@ struct al_nand_data {
 	u32 ecc_offset;
 	u32 ecc_bytes;
 
-	/* WE# cycle time (ps) of the programmed ONFI mode, from the core's
-	 * timings in setup_interface(). Sizes the data-out FIFO bound. */
+	/* Programmed ONFI mode and its tWC_min (ps), set by setup_interface();
+	 * twc_ps sizes the data-out FIFO bound. max_mode caps the core's pick. */
+	u8 timing_mode;
 	u32 twc_ps;
+	u8 max_mode;
+	const char *max_mode_src;
 
 	/* write_buf() or SPARE_WRITE_COUNT queued data the controller may not
 	 * have clocked out yet; cleared once the command FIFO drains. */
@@ -165,6 +183,13 @@ struct al_nand_data {
 	 * it finish. While set, the command FIFO may hold an entry that retires
 	 * only when the DEVICE is ready - see al_nand_wait_cmd_fifo_empty(). */
 	bool array_busy;
+
+	/* Fault injection, debugfs (#292). See al_nand_inject_timeout(). */
+	atomic_t inject_irq_timeout;
+	bool inject_any;
+	bool in_reread;
+	u32 inject_fired;
+	struct dentry *debugfs;
 
 	u8 oob[AL_NAND_MAX_OOB_SIZE];
 };
@@ -528,6 +553,30 @@ static int al_nand_dev_ready(struct nand_chip *chip)
 }
 
 /*
+ * debugfs inject_irq_timeout: consume one count if the scope matches (the
+ * erased-page re-read, or any read with inject_on=any). The caller has already
+ * drained the transfer, so the data FIFO holds no leftovers for the next read.
+ */
+static bool al_nand_inject_timeout(struct al_nand_data *nand, int len)
+{
+	int left;
+
+	if (!nand->inject_any && !nand->in_reread)
+		return false;
+
+	left = atomic_dec_if_positive(&nand->inject_irq_timeout);
+	if (left < 0)
+		return false;
+
+	nand->inject_fired++;
+	dev_warn(nand->dev,
+		 "inject: %d-byte read reported as irq timeout (%s, %d left)\n",
+		 len, nand->in_reread ? "erased-page re-read" : "any", left);
+
+	return true;
+}
+
+/*
  * Fetch len bytes (a multiple of 4) from the data FIFO. On failure the error is
  * latched and the rest of buf is poisoned, never left holding whatever the
  * caller had there.
@@ -535,6 +584,8 @@ static int al_nand_dev_ready(struct nand_chip *chip)
 static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 {
 	u32 cw_size = nand->cw_size;
+	u8 *start = buf;
+	int total = len;
 	u32 cw_count;
 	int ret;
 
@@ -578,6 +629,13 @@ static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 			min(cw_size, 8U), buf);
 		buf += cw_size;
 		len -= cw_size;
+	}
+
+	if (al_nand_inject_timeout(nand, total)) {
+		buf = start;
+		len = total;
+		ret = -ETIMEDOUT;
+		goto fail;
 	}
 
 	return 0;
@@ -758,10 +816,12 @@ static int al_nand_erased_or_bad(struct nand_chip *chip, u8 *buf, int page)
 	/* Raw re-read: the ECC path already rewrote buf and dropped the parity.
 	 * A failed read_buf() leaves 0xff in buf/oob_poi and only latches the
 	 * error, which would pass the check below as a blank page. */
+	nand->in_reread = true;
 	ret = nand_read_page_op(chip, page, 0, buf, mtd->writesize);
 	if (!ret)
 		ret = nand_read_oob_op(chip, page, 0, chip->oob_poi,
 				       mtd->oobsize);
+	nand->in_reread = false;
 	ret = al_nand_err_report(nand, ret);
 	if (ret)
 		return ret;
@@ -1062,16 +1122,11 @@ static int al_nand_setup_interface(struct nand_chip *chip, int chipnr,
 				   const struct nand_interface_config *conf)
 {
 	struct al_nand_data *nand = to_al_nand(chip);
-	const struct nand_sdr_timings *sdr;
 	int ret;
 
-	if (!nand_interface_is_sdr(conf) ||
-	    conf->timings.mode > AL_NAND_MAX_ONFI_TIMING_MODE)
+	/* max_mode < AL_NAND_ONFI_MODES, so mode indexes both tables below. */
+	if (!nand_interface_is_sdr(conf) || conf->timings.mode > nand->max_mode)
 		return -EOPNOTSUPP;
-
-	sdr = nand_get_sdr_timings(conf);
-	if (IS_ERR(sdr))
-		return PTR_ERR(sdr);
 
 	if (chipnr == NAND_DATA_IFACE_CHECK_ONLY)
 		return 0;
@@ -1092,10 +1147,35 @@ static int al_nand_setup_interface(struct nand_chip *chip, int chipnr,
 	}
 
 	/* The controller now runs this mode: size the data-out bound from it. */
-	if (sdr->tWC_min)
-		nand->twc_ps = sdr->tWC_min;
+	nand->timing_mode = conf->timings.mode;
+	nand->twc_ps = al_nand_onfi_twc_ns[conf->timings.mode] * 1000;
 
 	return 0;
+}
+
+static void al_nand_max_mode_init(struct al_nand_data *nand)
+{
+	u32 dt;
+	int m;
+
+	if (max_timing_mode >= 0) {
+		m = max_timing_mode;
+		nand->max_mode_src = "max_timing_mode";
+	} else if (!of_property_read_u32(nand->dev->of_node,
+					 "max-onfi-timing-mode", &dt)) {
+		m = dt > AL_NAND_ONFI_MODES ? AL_NAND_ONFI_MODES : dt;
+		nand->max_mode_src = "dt";
+	} else {
+		m = AL_NAND_ONFI_MODES - 1;
+		nand->max_mode_src = "none";
+	}
+
+	if (m >= AL_NAND_ONFI_MODES) {
+		dev_warn(nand->dev, "timing mode cap %d (%s) above %d, clamped\n",
+			 m, nand->max_mode_src, AL_NAND_ONFI_MODES - 1);
+		m = AL_NAND_ONFI_MODES - 1;
+	}
+	nand->max_mode = m;
 }
 
 /* Page size and ECC algorithm from the chip; timing comes from setup_interface(). */
@@ -1265,6 +1345,84 @@ static const struct nand_controller_ops al_nand_controller_ops = {
 };
 
 /******************************************************************************/
+/********************************* debugfs ************************************/
+/******************************************************************************/
+
+/* inject_on: "reread" (default) or "any". */
+static int al_nand_inject_on_set(struct al_nand_data *nand, const char *s)
+{
+	if (sysfs_streq(s, "reread"))
+		nand->inject_any = false;
+	else if (sysfs_streq(s, "any"))
+		nand->inject_any = true;
+	else
+		return -EINVAL;
+
+	return 0;
+}
+
+static ssize_t al_nand_inject_on_read(struct file *f, char __user *ubuf,
+				      size_t len, loff_t *pos)
+{
+	struct al_nand_data *nand = f->private_data;
+	const char *s = nand->inject_any ? "any\n" : "reread\n";
+
+	return simple_read_from_buffer(ubuf, len, pos, s, strlen(s));
+}
+
+static ssize_t al_nand_inject_on_write(struct file *f, const char __user *ubuf,
+				       size_t len, loff_t *pos)
+{
+	struct al_nand_data *nand = f->private_data;
+	char s[16] = { 0 };
+	int ret;
+
+	if (len >= sizeof(s))
+		return -EINVAL;
+	if (copy_from_user(s, ubuf, len))
+		return -EFAULT;
+
+	ret = al_nand_inject_on_set(nand, s);
+
+	return ret ? ret : len;
+}
+
+static const struct file_operations al_nand_inject_on_fops = {
+	.open = simple_open,
+	.read = al_nand_inject_on_read,
+	.write = al_nand_inject_on_write,
+	.llseek = default_llseek,
+};
+
+static int al_nand_timing_show(struct seq_file *s, void *unused)
+{
+	struct al_nand_data *nand = s->private;
+	const struct onfi_params *onfi = nand->chip.parameters.onfi;
+
+	seq_printf(s, "mode %u\n", nand->timing_mode);
+	seq_printf(s, "tWC_ps %u\n", nand->twc_ps);
+	seq_printf(s, "max_mode %u (%s)\n", nand->max_mode, nand->max_mode_src);
+	seq_printf(s, "chip_modes 0x%x\n", onfi ? onfi->sdr_timing_modes : 0);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(al_nand_timing);
+
+/* /sys/kernel/debug/al_nand/. Failure is not fatal: debugfs is diagnostics. */
+static void al_nand_debugfs_init(struct al_nand_data *nand)
+{
+	struct dentry *d = debugfs_create_dir("al_nand", NULL);
+
+	nand->debugfs = d;
+	debugfs_create_atomic_t("inject_irq_timeout", 0600, d,
+				&nand->inject_irq_timeout);
+	debugfs_create_file("inject_on", 0600, d, nand,
+			    &al_nand_inject_on_fops);
+	debugfs_create_u32("inject_fired", 0400, d, &nand->inject_fired);
+	debugfs_create_file("timing", 0400, d, nand, &al_nand_timing_fops);
+}
+
+/******************************************************************************/
 /********************************** probe *************************************/
 /******************************************************************************/
 
@@ -1308,7 +1466,7 @@ static int al_nand_probe(struct platform_device *pdev)
 	/* Floor until attach_chip() reads the chip's ONFI tPROG/tBERS; the
 	 * pre-scan RESET below already needs a ready bound. */
 	nand->rdy_poll_ms = AL_NAND_RDY_POLL_FLOOR_MS;
-	nand->twc_ps = AL_NAND_TWC_MODE0_PS;
+	nand->twc_ps = al_nand_onfi_twc_ns[0] * 1000;
 	platform_set_drvdata(pdev, nand);
 
 	nand_base = devm_platform_ioremap_resource(pdev, 0);
@@ -1476,6 +1634,8 @@ static int al_nand_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_terminate;
 
+	al_nand_max_mode_init(nand);
+
 	/* One CS wired on this board. */
 	ret = nand_scan(chip, 1);
 	if (ret) {
@@ -1504,6 +1664,12 @@ static int al_nand_probe(struct platform_device *pdev)
 
 	dev_info(dev, "Annapurna Labs NAND: %llu MiB, page %u, oob %u, erase %u\n",
 		 mtd->size >> 20, mtd->writesize, mtd->oobsize, mtd->erasesize);
+	dev_info(dev, "ONFI SDR mode %u, tWC %u ns (cap %u from %s, chip modes 0x%x)\n",
+		 nand->timing_mode, nand->twc_ps / 1000, nand->max_mode,
+		 nand->max_mode_src, chip->parameters.onfi ?
+		 chip->parameters.onfi->sdr_timing_modes : 0);
+
+	al_nand_debugfs_init(nand);
 
 	return 0;
 
@@ -1521,6 +1687,7 @@ static void al_nand_remove(struct platform_device *pdev)
 {
 	struct al_nand_data *nand = platform_get_drvdata(pdev);
 
+	debugfs_remove_recursive(nand->debugfs);
 	WARN_ON(mtd_device_unregister(nand_to_mtd(&nand->chip)));
 	nand_cleanup(&nand->chip);
 	al_nand_terminate(&nand->nand_obj);

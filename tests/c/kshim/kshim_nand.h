@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -68,6 +69,8 @@ void k_log(const char *lvl, const char *fmt, ...)
 #define MODULE_LICENSE(x)
 #define MODULE_DEVICE_TABLE(a, b)
 #define module_platform_driver(d)
+#define module_param(name, type, perm)
+#define MODULE_PARM_DESC(name, desc)
 
 /* ---- time: one virtual microsecond clock, advanced by the waits ---- */
 extern unsigned long long k_now_us;
@@ -94,6 +97,72 @@ int k_spin_held(spinlock_t *l);
 #define spin_lock(l) k_spin_lock(l)
 #define spin_unlock(l) k_spin_unlock(l)
 
+/* ---- atomic: single threaded ---- */
+typedef struct { int counter; } atomic_t;
+static inline int atomic_read(const atomic_t *a) { return a->counter; }
+static inline void atomic_set(atomic_t *a, int v) { a->counter = v; }
+static inline int atomic_dec_if_positive(atomic_t *a)
+{
+	int n = a->counter - 1;
+
+	if (n >= 0)
+		a->counter = n;
+	return n;
+}
+
+/* ---- fs / debugfs: the harness records each entry (al_nand_host.c) ---- */
+#define __user
+typedef unsigned short umode_t;
+struct inode;
+struct dentry;
+struct file { void *private_data; };
+struct file_operations {
+	int (*open)(struct inode *i, struct file *f);
+	ssize_t (*read)(struct file *f, char *buf, size_t len, loff_t *pos);
+	ssize_t (*write)(struct file *f, const char *buf, size_t len, loff_t *pos);
+	loff_t (*llseek)(struct file *f, loff_t off, int whence);
+};
+int simple_open(struct inode *i, struct file *f);
+loff_t default_llseek(struct file *f, loff_t off, int whence);
+ssize_t simple_read_from_buffer(void *to, size_t count, loff_t *ppos,
+				const void *from, size_t available);
+static inline unsigned long copy_from_user(void *to, const void *from, unsigned long n)
+{
+	memcpy(to, from, n);
+	return 0;
+}
+/* lib/string.c sysfs_streq(): equal, ignoring one trailing newline on either */
+static inline bool sysfs_streq(const char *a, const char *b)
+{
+	while (*a && *a == *b)
+		a++, b++;
+	if (*a == *b)
+		return true;
+	if (*a == '\n' && a[1] == '\0' && *b == '\0')
+		return true;
+	return *b == '\n' && b[1] == '\0' && *a == '\0';
+}
+struct dentry *debugfs_create_dir(const char *name, struct dentry *parent);
+struct dentry *debugfs_create_file(const char *name, umode_t mode, struct dentry *parent,
+				   void *data, const struct file_operations *fops);
+void debugfs_create_atomic_t(const char *name, umode_t mode, struct dentry *parent,
+			     atomic_t *v);
+void debugfs_create_u32(const char *name, umode_t mode, struct dentry *parent, u32 *v);
+void debugfs_remove_recursive(struct dentry *d);
+
+/* ---- seq_file: show() output lands in buf ---- */
+struct seq_file { char buf[512]; size_t len; void *private; };
+static inline void seq_printf(struct seq_file *s, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	s->len += vsnprintf(s->buf + s->len, sizeof(s->buf) - s->len, fmt, ap);
+	va_end(ap);
+}
+#define DEFINE_SHOW_ATTRIBUTE(name) \
+	static const struct file_operations name##_fops = { .open = simple_open }
+
 /* ---- completion ---- */
 struct completion { int done; };
 #define init_completion(c) ((c)->done = 0)
@@ -114,6 +183,7 @@ struct platform_device { struct device dev; void *drvdata; };
 struct clk { unsigned long rate; };
 struct resource { int dummy; };
 struct of_device_id { const char *compatible; };
+int of_property_read_u32(const struct device_node *np, const char *name, u32 *out);
 struct platform_driver {
 	struct { const char *name; const struct of_device_id *of_match_table; } driver;
 	int (*probe)(struct platform_device *);

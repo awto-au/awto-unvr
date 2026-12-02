@@ -26,11 +26,23 @@ Write target is mtd1 "device_tree" ONLY: verified all-0xff, and U-Boot takes
 the DTB from the NOR TOC, not from here. mtd3 is awto-uboot (the live
 bootloader, #216) - its checksum is the one that must not change.
 
+--reread-fail (#292): provoke a failed erased-page re-read on hardware.
+  - erase block 0, program page 0 RAW (random data, OOB left 0xff: no valid
+    parity, so BCH says uncorrectable and the erased-page check says not blank)
+  - control read: ECC failure counted, data returned (not 0xff)
+  - arm debugfs inject_irq_timeout=1 inject_on=reread; ECC read must FAIL
+    (a #292 regression returns the page as all-0xff with rc 0)
+  - next reads (erased page, linux_kernel page 0, the test page again) clean
+  - erase block 0 again; all partitions back to their pre-test checksums
+  Needs an al_nand.ko with /sys/kernel/debug/al_nand/ (checked before any write).
+
 Per CLAUDE.md a flash write needs the user's explicit approval. --write is
 that approval; without it this only takes checksums.
 
-    ./scripts/nand-write-test.py                # checksums only, no writes
-    ./scripts/nand-write-test.py --write        # run the write test
+    ./scripts/nand-write-test.py                        # checksums only
+    ./scripts/nand-write-test.py --write                # run the write test
+    ./scripts/nand-write-test.py --reread-fail          # preflight only
+    ./scripts/nand-write-test.py --reread-fail --write  # run the #292 test
 """
 
 from __future__ import annotations
@@ -52,7 +64,10 @@ log = make_log("nand-write-test")
 
 TARGET_LABEL = "device_tree"
 PROTECTED_LABEL = "awto-uboot"
+GOOD_LABEL = "linux_kernel"  # programmed with valid parity: a known-good read
+DEBUGFS = "/sys/kernel/debug/al_nand"
 BLOCK = 262144  # 256 KiB erase block (Micron MT29F8G08ABBCAH4)
+PAGE = 4096
 # mtd-utils live in /usr/sbin. pipefail: every command below that ends in
 # `| tail` would otherwise report tail's exit status, so `nandwrite` failing
 # looked like rc=0 and criteria [1]/[2] could not observe the one thing they test.
@@ -64,6 +79,10 @@ PATH = "set -o pipefail; export PATH=/usr/sbin:$PATH; "
 # is logged with its limit and the run aborts before any write.
 SH_TIMEOUT_S = 180
 READ_TIMEOUT_S = 600
+# --reread-fail steps: one page or one block (ms on the chip, the injected
+# read fails at once). Dominated by the ssh call itself, which _box bounds at
+# 8 s (POLL_CALL_TIMEOUT_S); 10 s. On expiry: logged, that step FAILs.
+PAGE_TIMEOUT_S = 10
 
 
 def box_sh(host: str, cmd: str, timeout: int = SH_TIMEOUT_S) -> tuple[int, str]:
@@ -117,63 +136,186 @@ def checksums(host: str, parts: dict[str, int]) -> dict[str, str]:
     return out
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--write", action="store_true", help="USER APPROVAL for the flash write"
-    )
-    a = ap.parse_args()
+def dfs(host: str, knob: str, value: str | None = None) -> str:
+    """Read, or write then read back, one al_nand debugfs knob."""
+    cmd = f"cat {DEBUGFS}/{knob}"
+    if value is not None:
+        cmd = f"echo {value} > {DEBUGFS}/{knob} && " + cmd
+    rc, out = box_sh(host, cmd, timeout=PAGE_TIMEOUT_S)
+    return out.strip() if rc == 0 else f"ERR rc={rc} {out[-80:]}"
 
-    host = require(hint="is woomera up?")
-    parts = partitions(host)
-    if TARGET_LABEL not in parts:
-        log(f"no '{TARGET_LABEL}' partition in /proc/mtd - is al_nand bound?")
-        return 1
-    tgt = parts[TARGET_LABEL]
-    log(f"box {host}; target mtd{tgt} '{TARGET_LABEL}'; partitions: {parts}")
 
-    # The target must be erased before we touch it: writing over existing
-    # content would destroy whatever is there and muddy the result.
-    rc, nonff = box_sh(
-        host, f"dd if=/dev/mtd{tgt}ro bs=1M 2>/dev/null | tr -d '\\377' | wc -c"
-    )
-    if rc != 0 or nonff.strip() != "0":
-        log(f"ABORT: mtd{tgt} '{TARGET_LABEL}' is NOT erased ({nonff} non-0xff bytes)")
-        return 1
-    log(f"mtd{tgt} confirmed erased (0 non-0xff bytes)")
+def debugfs_ready(host: str) -> bool:
+    """The loaded al_nand must carry the injection knobs; disarm them."""
+    got = [dfs(host, "inject_irq_timeout", "0"), dfs(host, "inject_on", "reread")]
+    if got != ["0", "reread"]:
+        log(f"ABORT: {DEBUGFS} knobs missing or not writable ({got}) - old al_nand.ko?")
+        return False
+    log(f"{DEBUGFS}: inject_irq_timeout=0 inject_on=reread (disarmed)")
+    return True
 
-    # The check above goes through the ECC engine, which reports a page that
-    # was programmed WITHOUT parity as 0xff (docs/nand-study.md s5). Raw check.
-    raw = subprocess.run(
-        [
-            str(REPO / "scripts" / "nand-survey.py"),
-            "ecc",
-            "--label",
-            TARGET_LABEL,
-            "--pages",
-            "all",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
+
+def ecc_failures(host: str, idx: int) -> int:
+    rc, out = box_sh(
+        host, f"cat /sys/class/mtd/mtd{idx}/ecc_failures", timeout=PAGE_TIMEOUT_S
     )
-    if raw.returncode != 0 or "erased 256," not in raw.stdout:
-        log(
-            f"ABORT: raw check of '{TARGET_LABEL}' is not all-0xff: {raw.stdout[-200:]}"
+    return int(out) if rc == 0 and out.strip().isdigit() else -1
+
+
+def nonff(host: str, path: str) -> int:
+    """Count of non-0xff bytes in a box file; -1 if unreadable."""
+    rc, out = box_sh(host, f"tr -d '\\377' < {path} | wc -c", timeout=PAGE_TIMEOUT_S)
+    return int(out) if rc == 0 and out.strip().isdigit() else -1
+
+
+def ecc_read(host: str, idx: int, off: int, out: str) -> tuple[int, str]:
+    """One page through the ECC path (no -n): nanddump's rc and its output."""
+    return box_sh(
+        host,
+        f"nanddump -s {off} -l {PAGE} -f {out} /dev/mtd{idx} 2>&1",
+        timeout=PAGE_TIMEOUT_S,
+    )
+
+
+def reread_fail_test(host: str, tgt: int, parts: dict[str, int]) -> tuple[bool, bool]:
+    """#292 on hardware (module docstring). Returns (criteria ok, erases ok)."""
+    log("--- REREAD-FAIL TEST (#292)")
+    good = parts.get(GOOD_LABEL)
+    _, name = box_sh(host, f"cat /sys/class/mtd/mtd{tgt}/name", timeout=PAGE_TIMEOUT_S)
+    if name.strip() != TARGET_LABEL or good is None:
+        log(f"ABORT: mtd{tgt} is '{name.strip()}', {GOOD_LABEL}=mtd{good}")
+        return False, False
+    _, oob = box_sh(
+        host, f"cat /sys/class/mtd/mtd{tgt}/oobsize", timeout=PAGE_TIMEOUT_S
+    )
+    oobsize = int(oob) if oob.strip().isdigit() else 0
+    crit = {}
+    try:
+        erase_rc, o = box_sh(host, f"flash_erase /dev/mtd{tgt} 0 1 2>&1")
+        log(f"  erase block 0: rc={erase_rc} {o.splitlines()[-1][-60:] if o else ''}")
+
+        # Raw program, no OOB: parity stays 0xff, which no BCH codeword matches.
+        box_sh(host, f"head -c {PAGE} /dev/urandom > /tmp/rr.bin")
+        rc, o = box_sh(
+            host, f"nandwrite -n /dev/mtd{tgt} /tmp/rr.bin 2>&1", timeout=PAGE_TIMEOUT_S
         )
-        return 1
-    log(f"mtd{tgt} raw (no-ECC) check: all 256 pages erased")
+        log(f"  raw write page 0: rc={rc} {o[-70:]}")
+        dump_rc, _ = box_sh(
+            host,
+            f"nanddump -n -o -l {PAGE} -f /tmp/rr-raw.bin /dev/mtd{tgt} >/dev/null 2>&1",
+            timeout=PAGE_TIMEOUT_S,
+        )
+        data_rc, _ = box_sh(
+            host, f"head -c {PAGE} /tmp/rr-raw.bin | cmp -s - /tmp/rr.bin"
+        )
+        box_sh(host, f"tail -c +{PAGE + 1} /tmp/rr-raw.bin > /tmp/rr-oob.bin")
+        oob_nonff = nonff(host, "/tmp/rr-oob.bin")
+        _, oob_len = box_sh(host, "wc -c < /tmp/rr-oob.bin")
+        crit["r1"] = (
+            erase_rc == 0
+            and rc == 0
+            and dump_rc == 0
+            and data_rc == 0
+            and oob_nonff == 0
+            and oob_len.strip() == str(oobsize)
+            and oobsize > 0
+        )
+        log(
+            f"  [r1] raw page landed, OOB {oob_len.strip()}/{oobsize} B all 0xff "
+            f"(BBM intact, no parity): {'PASS' if crit['r1'] else 'FAIL'}"
+        )
+        if not crit["r1"]:
+            return False, erase_rc == 0 and restore(host, tgt)
 
-    log("--- BEFORE")
-    before = checksums(host, parts)
-    for k, v in before.items():
-        log(f"  {k:14s} {v}")
+        f0 = ecc_failures(host, tgt)
+        rc, o = ecc_read(host, tgt, 0, "/tmp/rr-ecc.bin")
+        f1 = ecc_failures(host, tgt)
+        data = nonff(host, "/tmp/rr-ecc.bin")
+        crit["r2"] = f1 == f0 + 1 and data > 0
+        log(
+            f"  [r2] control ECC read: uncorrectable, counted, data returned: "
+            f"{'PASS' if crit['r2'] else 'FAIL'} (rc={rc}, ecc_failures {f0}->{f1}, "
+            f"{data} non-0xff B) {o[-80:]}"
+        )
 
-    if not a.write:
-        log("checksums only. Pass --write to run the write test (needs approval).")
-        return 0
+        fired0 = dfs(host, "inject_fired")
+        log(
+            f"  arm: inject_on={dfs(host, 'inject_on', 'reread')} "
+            f"inject_irq_timeout={dfs(host, 'inject_irq_timeout', '1')}"
+        )
+        box_sh(host, "rm -f /tmp/rr-inj.bin")
+        rc, o = ecc_read(host, tgt, 0, "/tmp/rr-inj.bin")
+        fired1, left = dfs(host, "inject_fired"), dfs(host, "inject_irq_timeout")
+        f2 = ecc_failures(host, tgt)
+        _, msg = box_sh(
+            host, "dmesg | grep 'inject:' | tail -1", timeout=PAGE_TIMEOUT_S
+        )
+        fired = fired0.isdigit() and fired1.isdigit() and int(fired1) == int(fired0) + 1
+        crit["r3"] = rc != 0 and fired and left == "0" and f2 == f1
+        log(
+            f"  [r3] injected re-read failure is a read ERROR: "
+            f"{'PASS' if crit['r3'] else 'FAIL'} (nanddump rc={rc}; inject_fired "
+            f"{fired0}->{fired1}, left {left}; ecc_failures {f1}->{f2})"
+        )
+        log(f"       nanddump: {o[-100:]}")
+        log(f"       dmesg: {msg[-120:]}")
+        if rc == 0 and fired:
+            log(
+                f"       #292 REGRESSED: failed re-read returned rc 0, "
+                f"{nonff(host, '/tmp/rr-inj.bin')} non-0xff B"
+            )
 
+        dfs(host, "inject_irq_timeout", "0")
+        rc_a, _ = ecc_read(host, tgt, PAGE, "/tmp/rr-next.bin")
+        next_ff = nonff(host, "/tmp/rr-next.bin")
+        g0 = ecc_failures(host, good)
+        rc_b, _ = ecc_read(host, good, 0, "/tmp/rr-good.bin")
+        g1 = ecc_failures(host, good)
+        rc_c, _ = ecc_read(host, tgt, 0, "/tmp/rr-ecc2.bin")
+        f3 = ecc_failures(host, tgt)
+        crit["r4"] = (
+            rc_a == 0
+            and next_ff == 0
+            and rc_b == 0
+            and g1 == g0
+            and rc_c == 0
+            and f3 == f2 + 1
+            and dfs(host, "inject_fired") == fired1
+        )
+        log(
+            f"  [r4] no stale error after it: {'PASS' if crit['r4'] else 'FAIL'} "
+            f"(erased page 1 rc={rc_a} non-0xff {next_ff}; {GOOD_LABEL} page 0 "
+            f"rc={rc_b} ecc_failures {g0}->{g1}; test page again rc={rc_c} "
+            f"ecc_failures {f2}->{f3})"
+        )
+    finally:
+        dfs(host, "inject_irq_timeout", "0")
+        dfs(host, "inject_on", "reread")
+
+    restored = restore(host, tgt)
+    box_sh(host, "rm -f /tmp/rr*.bin")
+    return all(crit.values()), erase_rc == 0 and restored
+
+
+def restore(host: str, tgt: int) -> bool:
+    """Erase block 0 again and prove it raw-erased (the ECC path can't tell)."""
+    rc, o = box_sh(host, f"flash_erase /dev/mtd{tgt} 0 1 2>&1")
+    log(f"  restore erase: rc={rc} {o.splitlines()[-1][-60:] if o else ''}")
+    dump_rc, _ = box_sh(
+        host,
+        f"nanddump -n -o -l {BLOCK} -f /tmp/rr-blk.bin /dev/mtd{tgt} >/dev/null 2>&1",
+        timeout=PAGE_TIMEOUT_S,
+    )
+    left = nonff(host, "/tmp/rr-blk.bin")
+    ok = rc == 0 and dump_rc == 0 and left == 0
+    log(
+        f"  [r5] block 0 raw all-0xff again: {'PASS' if ok else 'FAIL'} ({left} non-0xff B)"
+    )
+    return ok
+
+
+def write_test(host: str, tgt: int) -> tuple[bool, bool]:
+    """Criteria [0]-[4] of the module docstring; returns (criteria ok, erases ok)."""
     log("--- WRITE TEST")
     # No `| tail`: a pipeline returns the LAST command's status, so a failing
     # flash_erase read as success (#302).
@@ -243,6 +385,78 @@ def main() -> int:
     restore_rc, o = box_sh(host, f"flash_erase /dev/mtd{tgt} 0 1 2>&1")
     log(f"  restore erase: rc={restore_rc} {o.splitlines()[-1][-60:] if o else ''}")
     box_sh(host, "rm -f /tmp/pat.bin /tmp/rb.bin")
+    return crit1 and crit3 and crit4, erase1_ok and restore_rc == 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--write", action="store_true", help="USER APPROVAL for the flash write"
+    )
+    ap.add_argument(
+        "--reread-fail",
+        action="store_true",
+        help="#292: injected erased-page re-read failure instead of the write test",
+    )
+    a = ap.parse_args()
+
+    host = require(hint="is woomera up?")
+    parts = partitions(host)
+    if TARGET_LABEL not in parts:
+        log(f"no '{TARGET_LABEL}' partition in /proc/mtd - is al_nand bound?")
+        return 1
+    tgt = parts[TARGET_LABEL]
+    log(f"box {host}; target mtd{tgt} '{TARGET_LABEL}'; partitions: {parts}")
+    # Disarm first: an armed knob would fail the erased-check reads below.
+    if a.reread_fail and not debugfs_ready(host):
+        return 1
+
+    # The target must be erased before we touch it: writing over existing
+    # content would destroy whatever is there and muddy the result.
+    rc, nonff = box_sh(
+        host, f"dd if=/dev/mtd{tgt}ro bs=1M 2>/dev/null | tr -d '\\377' | wc -c"
+    )
+    if rc != 0 or nonff.strip() != "0":
+        log(f"ABORT: mtd{tgt} '{TARGET_LABEL}' is NOT erased ({nonff} non-0xff bytes)")
+        return 1
+    log(f"mtd{tgt} confirmed erased (0 non-0xff bytes)")
+
+    # The check above goes through the ECC engine, which reports a page that
+    # was programmed WITHOUT parity as 0xff (docs/nand-study.md s5). Raw check.
+    raw = subprocess.run(
+        [
+            str(REPO / "scripts" / "nand-survey.py"),
+            "ecc",
+            "--label",
+            TARGET_LABEL,
+            "--pages",
+            "all",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if raw.returncode != 0 or "erased 256," not in raw.stdout:
+        log(
+            f"ABORT: raw check of '{TARGET_LABEL}' is not all-0xff: {raw.stdout[-200:]}"
+        )
+        return 1
+    log(f"mtd{tgt} raw (no-ECC) check: all 256 pages erased")
+
+    log("--- BEFORE")
+    before = checksums(host, parts)
+    for k, v in before.items():
+        log(f"  {k:14s} {v}")
+
+    if not a.write:
+        log("checksums only. Pass --write to run the write test (needs approval).")
+        return 0
+
+    if a.reread_fail:
+        crit_ok, erases_ok = reread_fail_test(host, tgt, parts)
+    else:
+        crit_ok, erases_ok = write_test(host, tgt)
 
     log("--- AFTER")
     after = checksums(host, parts)
@@ -262,9 +476,8 @@ def main() -> int:
     # its pre-test checksum or erase is unproven.
     erased_back = after.get(TARGET_LABEL) == before.get(TARGET_LABEL)
     log(f"  [5] erase restored {TARGET_LABEL}: {'PASS' if erased_back else 'FAIL'}")
-    erases_ok = erase1_ok and restore_rc == 0
     log(f"  [6] both erases exited 0: {'PASS' if erases_ok else 'FAIL'}")
-    ok = crit1 and crit3 and crit4 and erased_back and erases_ok and not moved
+    ok = crit_ok and erased_back and erases_ok and not moved
     log(
         f"RESULT: {'PASS' if ok else 'FAIL'}"
         + (f" - collateral change in {moved}" if moved else "")
