@@ -67,7 +67,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 | NAND ONFI timing mode 1 -> 2 (DT `max-onfi-timing-mode`, now read by the driver) | `differs` (vendor compiled cap mode 1) | #275, 2026-12-02: 16 MiB read 1.19 -> 0.99 s; write test + BCH parity PASS. Mode 3 hung the box on write (controller mode-3 tWC ~26 ns < chip 30 ns at 1.8 V) |
 | Btrfs RAID1 mirror, bees dedupe, per-file SHA-256 xattr cache | new capability | #372, #373, #378 |
 | White logo LED on at power-up, blue = disk activity | NM | #123 |
-| Per-bay activity LEDs: gpio-leds on SGPO + per-AHCI-port LED triggers (`modules/ata_ledtrig`), 30 ms blink per command like `ledtrig-disk` | `differs` (stock: GPIO calls patched into ahci.c/libahci.c EM-message path) | #329 |
+| Bay amber LEDs show per-port disk activity: per-AHCI-port LED triggers (`modules/ata_ledtrig`), set per bay by DT `linux,default-trigger` on the `hdd-pwrctl` nodes; 30 ms blink per command like `ledtrig-disk` | `differs` (stock: GPIO calls patched into ahci.c/libahci.c EM-message path; the 4-bay has no separate activity LED) | #329 |
 
 ## Crypto, DMA, NAND (vendor defects fixed)
 | Defect present in the vendor tree | Fix | Effect |

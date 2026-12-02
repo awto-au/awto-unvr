@@ -5,9 +5,9 @@
 
   ./dev.py led-demo
 
-- Each hddN fault LED on alone for HOLD_S, then each hddN activity LED (trigger none, on), then
-  sfp_1g, then the logo: white off, blue on its disk-activity trigger while a direct read runs,
-  then everything restored.
+- Each hddN amber LED (bay fault + activity, #329) on alone for HOLD_S with its trigger off, then
+  sfp_1g, then the logo: white off, blue on its disk-activity trigger while a direct read runs.
+- Then everything restored, including each bay's per-port activity trigger.
 """
 
 from __future__ import annotations
@@ -39,27 +39,17 @@ def trigger_of(led: str) -> str:
 
 def box_main() -> int:
     saved = {"ulogo_white": (LEDS / "ulogo_white" / "brightness").read_text().strip()}
-    activity = {f"hdd{n}::disk-activity": "none" for n in range(1, 5)}
-    for led in activity:
-        if (LEDS / led).exists():
-            activity[led] = trigger_of(led)
+    amber = {
+        f"hdd{n}:amber:fault": trigger_of(f"hdd{n}:amber:fault") for n in range(1, 5)
+    }
     try:
-        for n in range(1, 5):
-            led = f"hdd{n}:amber:fault"
-            show(f"{led}: ON (bay {n})")
-            put(led, "brightness", "1")
-            time.sleep(HOLD_S)
-            put(led, "brightness", "0")
-        for n, led in enumerate(activity, 1):
-            if not (LEDS / led).exists():
-                show(f"{led}: MISSING (bay {n}) - bay-leds node not bound?")
-                continue
-            show(f"{led}: ON (bay {n}, trigger was {activity[led]})")
+        for n, led in enumerate(amber, 1):
+            show(f"{led}: ON (bay {n}, trigger was {amber[led]})")
             put(led, "trigger", "none")
             put(led, "brightness", "1")
             time.sleep(HOLD_S)
             put(led, "brightness", "0")
-            put(led, "trigger", activity[led])
+            put(led, "trigger", amber[led])
         show("sfp_1g: ON")
         put("sfp_1g", "brightness", "1")
         time.sleep(HOLD_S)
@@ -73,9 +63,8 @@ def box_main() -> int:
         time.sleep(HOLD_S)
     finally:
         put("ulogo_white", "brightness", saved.get("ulogo_white", "1"))
-        for led, trig in activity.items():
-            if (LEDS / led).exists():
-                put(led, "trigger", trig)
+        for led, trig in amber.items():
+            put(led, "trigger", trig)
         show("restored")
     return 0
 
@@ -98,7 +87,7 @@ def main() -> int:
         ["ssh", host, "python3 /root/led-demo.py --local"],
         capture_output=True,
         text=True,
-        timeout=45,  # 10 x HOLD_S + ~3 s read + ~2 s ssh = 35 s, x1.25; expiry = box or ssh hung
+        timeout=30,  # 6 x HOLD_S + ~3 s read + ~2 s ssh = 23 s, x1.25; expiry = box or ssh hung
     )
     log(f"led-demo rc={r.returncode}\n{(r.stdout + r.stderr).rstrip()}")
     return r.returncode

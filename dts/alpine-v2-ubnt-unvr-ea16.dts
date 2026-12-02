@@ -323,13 +323,6 @@
 		sgpo: sgpo@fd8b4000 {
 			compatible = "annapurna-labs,alpine-sgpo";
 			reg = <0x00 0xfd8b4000 0x00 0x5000>;
-			clocks = <&sbclk>;
-			/* Stock sgpo_init (docs/hw-reference/20260816-104601/live.dts:1208-1255) */
-			awto,group-mode = <1>;		/* two groups of 16 bits */
-			awto,sata-mode = <3>;		/* active + presence */
-			awto,clk-setup-ns = <64>;
-			awto,update-freq-khz = <1>;
-			awto,clk-freq-khz = <1000>;
 			gpio-controller;
 			#gpio-cells = <2>;
 		};
@@ -1042,6 +1035,7 @@
 			pwren           = <&i2c_gpio1 0 GPIO_ACTIVE_HIGH>;
 			present-gpios   = <&i2c_gpio1 4 GPIO_ACTIVE_LOW>;
 			fault-led-gpios = <&i2c_gpio1 12 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "ahci-0000:00:09.0-p2";
 		};
 
 		hdd@1 {
@@ -1050,6 +1044,7 @@
 			pwren           = <&i2c_gpio1 1 GPIO_ACTIVE_HIGH>;
 			present-gpios   = <&i2c_gpio1 5 GPIO_ACTIVE_LOW>;
 			fault-led-gpios = <&i2c_gpio1 13 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "ahci-0000:00:09.0-p0";
 		};
 
 		hdd@2 {
@@ -1058,6 +1053,7 @@
 			pwren           = <&i2c_gpio1 2 GPIO_ACTIVE_HIGH>;
 			present-gpios   = <&i2c_gpio1 6 GPIO_ACTIVE_LOW>;
 			fault-led-gpios = <&i2c_gpio1 14 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "ahci-0000:00:08.0-p0";
 		};
 
 		hdd@3 {
@@ -1066,44 +1062,12 @@
 			pwren           = <&i2c_gpio1 3 GPIO_ACTIVE_HIGH>;
 			present-gpios   = <&i2c_gpio1 7 GPIO_ACTIVE_LOW>;
 			fault-led-gpios = <&i2c_gpio1 15 GPIO_ACTIVE_HIGH>;
-		};
-	};
-
-	/*
-	 * Per-bay disk-activity LEDs: SGPO 16-23 = AHCI 00:08.0 p0-3, 00:09.0 p0-3
-	 * (stock sata_sw_leds, live.dts:1666). Bay = slot of the fault LED stock
-	 * pairs with each port. Own gpio-leds node: an SGPO defer must not take the
-	 * logo LEDs with it. Triggers come from modules/ata_ledtrig (#329).
-	 */
-	bay-leds {
-		compatible = "gpio-leds";
-
-		led-bay1 {
-			label = "hdd1::disk-activity";
-			gpios = <&sgpo 22 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "ahci-0000:00:09.0-p2";
-		};
-
-		led-bay2 {
-			label = "hdd2::disk-activity";
-			gpios = <&sgpo 20 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "ahci-0000:00:09.0-p0";
-		};
-
-		led-bay3 {
-			label = "hdd3::disk-activity";
-			gpios = <&sgpo 16 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "ahci-0000:00:08.0-p0";
-		};
-
-		led-bay4 {
-			label = "hdd4::disk-activity";
-			gpios = <&sgpo 18 GPIO_ACTIVE_HIGH>;
 			linux,default-trigger = "ahci-0000:00:08.0-p2";
 		};
 	};
 
-	/* Software-only: autoloads modules/ata_ledtrig (per-AHCI-port LED triggers). */
+	/* Software-only: autoloads modules/ata_ledtrig (per-AHCI-port LED triggers); the bay amber LEDs
+	 * use them (#329: the 4-bay has no separate activity LED, Dan 2026-12-02). */
 	ahci-led-triggers {
 		compatible = "awto,ahci-port-led-triggers";
 	};

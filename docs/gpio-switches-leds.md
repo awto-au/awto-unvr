@@ -86,9 +86,17 @@ Reset button short-press is already fully wired end-to-end with **no custom code
 `journalctl`: `Reboot key pressed short. / Rebooting... / System is rebooting.`
 No userspace daemon (ours or vendor's `infctld`) is involved.
 
-**SGPO** (base 48 → external 74VHC595 `UB20`): lines 16–23 (global 64–71) = SATA
-activity/presence LEDs, 8 ports (host0/host1 × 0–3); ea16 maps the 4 populated
-(sgpo 16/18/20/22) as `hdd1..4::disk-activity` (bays 1-4 = sgpo 22/20/16/18, #329).
+**SGPO** (base 48 → external 74VHC595 `UB20`): lines 16–23 (global 64–71) = stock's
+SATA activity/presence outputs (host0/host1 × 0–3). **No LED is visible on the 4-bay
+ea16** (#329, Dan 2026-12-02): the four mapped pins driven high, then low, nothing lit,
+with pinmux (gpio 21/24/25 func 4) and `sgpo_init` registers matching stock. Unused.
+- **Bay activity = the amber LED** (`hddN:amber:fault`, expander @0x21 pins 12-15) on a per-port
+  trigger `ahci-<pci>-p<port>` from `modules/ata_ledtrig`, set by DT `linux,default-trigger`
+  on each `hdd-pwrctl` bay (bays 1-4 = 00:09.0 p2, 00:09.0 p0, 00:08.0 p0, 00:08.0 p2).
+  Fault signalling is unused (`ubnt_hdd_pwrctl_set_fault()` drives the same LED).
+- Blue logo LED `ulogo_blue` = any-disk activity (`disk-activity`).
+- Reading SGPO `common+0x4/0x10-0x18` or per-group rates/invert/blink/stretch/vec offsets hung the bus
+  (watchdog reset).
 
 **PCA9575 expanders (I2C `i2c-pld` @fd880000):**
 | Chip | Base | Function |

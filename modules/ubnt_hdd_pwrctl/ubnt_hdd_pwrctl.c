@@ -248,6 +248,9 @@ static int ubnt_hdd_probe_bay(struct ubnt_hdd_pwrctl *pwrctl,
 	bay->fault_cdev.max_brightness = 1;
 	bay->fault_cdev.brightness_set_blocking = ubnt_hdd_fault_set;
 	bay->fault_cdev.default_trigger = "none";
+	/* Optional: the bay's amber LED doubles as its activity LED (#329). */
+	of_property_read_string(np, "linux,default-trigger",
+				&bay->fault_cdev.default_trigger);
 
 	rc = devm_led_classdev_register(pwrctl->dev, &bay->fault_cdev);
 	if (rc)

@@ -43,7 +43,7 @@ the items below in.
 | **C3** | eth2 SFP mgmt bus + retimer | `port2 i2c-id=2` (SFP DOM/EEPROM bus); `retimer{br410,i2c 1:0x56,ch B,disabled}` (`live.dts:1573-1604`) | `sfp` node on the cage i2c + `sfp=<&sfp>` on the 10G port — only if going mainline phylink |
 | **C4** | **SFP+ 1G-link LED** (`sfp_1g`) | PCA9575@0x20 pin2 = global gpio **498**, via al_eth `gpio_spd_1g` (`board.c:787`) — only a *comment* in our DTS | `gpio-leds` child `led-sfp-1g { gpios=<&i2c_gpio0 2 ...> }` |
 | **C5** | **PCA9575@0x20 init + straps** | `lines-initial-states=0xd688`, `-vals=0x123`, `baseidx=0x1f0` (`board.c:548`); pins 12/14/15 (gpio 508/510/511)=strap/status/present inputs | initial-states/vals or explicit `gpio-hog`s |
-| **C6** | ~~`al-sata-sw-leds`~~ — done (#329) | stock `sata_sw_leds` `led@0..7`: SGPO 16-23 = AHCI 00:08.0 p0-3 / 00:09.0 p0-3, driven by its AHCI EM-message hack (`live.dts:1666`) | `bay-leds` gpio-leds on SGPO 22/20/16/18 = bays 1-4, triggers `ahci-<pci>-p<port>` from `modules/ata_ledtrig`; ports 1/3 have no bay on the 4-bay board |
+| **C6** | ~~`al-sata-sw-leds`~~ - dropped (#329) | stock `sata_sw_leds` `led@0..7` on SGPO 16-23 (`live.dts:1666`) | node deleted: the 4-bay ea16 has no per-bay activity LED (Dan 2026-12-02). Bay amber LED = activity via `modules/ata_ledtrig` triggers, `linux,default-trigger` on the `hdd-pwrctl` bays |
 | **C7** | `25g` SFP-speed LED | gpio0.0 labelled `25g` (al_eth `gpio_spd_25g`, `board.c:812`), off on 10G | minor — gpio-led or leave |
 
 ## Mechanism / identity (the "master key", not DT hardware)

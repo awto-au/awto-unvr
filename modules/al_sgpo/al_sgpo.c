@@ -20,9 +20,6 @@
 #include <linux/gpio/driver.h>
 #include <linux/spinlock.h>
 #include <linux/clk.h>
-#include <linux/debugfs.h>
-#include <linux/log2.h>
-#include <linux/seq_file.h>
 
 /* ---------------------------------------------------------------------------
  * Register definitions (from al_hal_sgpo_{common,pergroup}_regs.h)
@@ -256,72 +253,6 @@ static void al_sgpo_hw_init(struct al_sgpo *sgpo)
 	al_sgpo_rmw(ctrl, CTRL_SGI_ENABLE, CTRL_SGI_ENABLE);
 }
 
-/* debugfs: only registers the driver already reads; other offsets are unproven (a read hung the bus, #329). */
-static int al_sgpo_regs_show(struct seq_file *s, void *unused)
-{
-	struct al_sgpo *sgpo = s->private;
-	unsigned int g;
-
-	seq_printf(s, "control %08x\nout_en_sgpo %08x\nout_en_cpu_vdd %08x\n",
-		   readl(sgpo->regs + AL_SGPO_COMMON_CONTROL),
-		   readl(sgpo->regs + AL_SGPO_COMMON_OUT_EN_SGPO),
-		   readl(sgpo->regs + AL_SGPO_COMMON_OUT_EN_CPU_VDD));
-	for (g = 0; g < sgpo->num_groups; g++)
-		seq_printf(s, "group%u mode %08x\n", g,
-			   readl(al_sgpo_group_reg(sgpo, g, GRP_MODE)));
-	return 0;
-}
-DEFINE_SHOW_ATTRIBUTE(al_sgpo_regs);
-
-/* Nearest power of two, as the vendor HAL's round_log2(). */
-static unsigned int al_sgpo_log2(u32 n)
-{
-	unsigned int r = n ? ilog2(n) : 0;
-
-	if (r && (n & BIT(r - 1)))
-		r++;
-	return r;
-}
-
-/*
- * Stock's sgpo_init group mode, SATA LED mode and serial timing (hw-reference live.dts:1208-1255),
- * from DT. A missing property leaves the field as found.
- */
-static void al_sgpo_dt_config(struct al_sgpo *sgpo, struct device *dev)
-{
-	void __iomem *ctrl = sgpo->regs + AL_SGPO_COMMON_CONTROL;
-	struct device_node *np = dev->of_node;
-	u32 v, mhz = sgpo->ref_clk_freq;
-	unsigned int f;
-
-	if (!of_property_read_u32(np, "awto,group-mode", &v) && v <= 3)
-		al_sgpo_rmw(ctrl, CTRL_GROUPS_MASK, v << CTRL_GROUPS_SHIFT);
-	if (!of_property_read_u32(np, "awto,sata-mode", &v) && v <= 3)
-		al_sgpo_rmw(ctrl, CTRL_SATA_LED_SEL_MASK, v << CTRL_SATA_LED_SEL_SHIFT);
-	if (!mhz)
-		return;
-	if (!of_property_read_u32(np, "awto,clk-setup-ns", &v) && v) {
-		f = al_sgpo_log2(mhz * v / 1000);
-		if (f < 8)
-			al_sgpo_rmw(ctrl, CTRL_SDI_SETUP_MASK, f << CTRL_SDI_SETUP_SHIFT);
-	}
-	if (!of_property_read_u32(np, "awto,update-freq-khz", &v) && v) {
-		f = al_sgpo_log2(mhz * 1000 / v);
-		if (f < 0x20)
-			al_sgpo_rmw(ctrl, CTRL_UPDATE_FREQ_MASK, f << CTRL_UPDATE_FREQ_SHIFT);
-	}
-	if (!of_property_read_u32(np, "awto,clk-freq-khz", &v) && v) {
-		f = al_sgpo_log2(mhz * 1000 / v);
-		if (f <= 0x10)
-			al_sgpo_rmw(ctrl, CTRL_CLK_FREQ_MASK, f << CTRL_CLK_FREQ_SHIFT);
-	}
-}
-
-static void al_sgpo_debugfs_remove(void *dir)
-{
-	debugfs_remove_recursive(dir);
-}
-
 /* ---------------------------------------------------------------------------
  * Platform driver
  * ---------------------------------------------------------------------------
@@ -331,7 +262,6 @@ static int al_sgpo_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct al_sgpo *sgpo;
-	struct clk *clk;
 	unsigned int npins;
 	int ret;
 
@@ -363,14 +293,8 @@ static int al_sgpo_probe(struct platform_device *pdev)
 
 	npins = sgpo->num_groups * AL_SGPO_PINS_PER_GROUP;
 
-	clk = devm_clk_get_optional_enabled(dev, NULL);
-	if (IS_ERR(clk))
-		return dev_err_probe(dev, PTR_ERR(clk), "sbclk\n");
-	sgpo->ref_clk_freq = clk ? clk_get_rate(clk) / 1000000 : 0;
-
 	/* Initialise the hardware serialiser */
 	al_sgpo_hw_init(sgpo);
-	al_sgpo_dt_config(sgpo, dev);
 
 	/* Register GPIO chip */
 	sgpo->gc.label = dev_name(dev);
@@ -390,13 +314,6 @@ static int al_sgpo_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(dev, "failed to add GPIO chip: %d\n", ret);
 		return ret;
-	}
-
-	{
-		struct dentry *dir = debugfs_create_dir(dev_name(dev), NULL);
-
-		debugfs_create_file("regs", 0444, dir, sgpo, &al_sgpo_regs_fops);
-		devm_add_action_or_reset(dev, al_sgpo_debugfs_remove, dir);
 	}
 
 	dev_info(dev, "Alpine SGPO driver probed. %u pins (%u groups)\n",
