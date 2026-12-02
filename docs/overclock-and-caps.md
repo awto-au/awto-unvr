@@ -217,6 +217,9 @@ NOT behind this gate** — overclock needs nothing from here. **[P]**
 
 ## 4. CPU errata / chicken-bits
 
+- L2CTLR (3-cycle data/tag RAM latency + ECC), L2ACTLR, ACTLR_EL3/EL2 = `0x73`: set at EL3 by al_boot's
+  embedded **AArch64** agent (`FUN_0102d810`, `FUN_0102a0e4`), not the A32 body. Override from awto-uboot:
+  [boot-select.md](boot-select.md#cpu-clock--l2-ram-latency-29). [P]
 - **No CPUACTLR / L2CTLR / IMP_DEF (S3_1_c15) writes in the al_boot A32 payload.** [P]
   Searched the decompile + disassembly. `al_sys_fabric_core_aarch64_setup`
   (`FUN_01025bcc`) only does sys-fabric reset-deassert + AArch64 mode selection, no

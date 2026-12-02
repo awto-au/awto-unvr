@@ -61,6 +61,8 @@ FILES = {
     # #140: `cpuon` PSCI CPU_ON test command (does powering cluster1 change
     # the xHCI Enable-Slot timeout?).
     "board/annapurna/alpine/al_cpuon.c": "board/annapurna/alpine/al_cpuon.c",
+    # #29: CPU PLL clock + L2 RAM latency env (cpu_mhz[_once], l2_lat[_once]) + `cpupll`.
+    "board/annapurna/alpine/al_cpupll.c": "board/annapurna/alpine/al_cpupll.c",
     "include/configs/alpine.h": "include/configs/alpine.h",
     "configs/alpine_v2_unvr_defconfig": "configs/alpine_v2_unvr_defconfig",
     "arch/dts/awto-alpine-v2-unvr-uboot.dts": "arch/arm/dts/awto-alpine-v2-unvr-uboot.dts",

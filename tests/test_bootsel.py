@@ -108,3 +108,49 @@ def test_uimage_checks():
 def test_profile_names_rejected(name):
     with pytest.raises(ValueError):
         bs.check_profile_name(name)
+
+
+# --- awto-uboot clock / L2 latency env (#29) ---
+
+
+def test_cpu_mhz_table_matches_runtime_tool():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "cpu_pll", REPO / "scripts" / "cpu-pll.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert bs.cpu_mhz_table() == frozenset(mod.V1_100)
+    src = bs.CPUPLL_C.read_text()
+    for mhz, (nf, nr, od, bw) in mod.V1_100.items():
+        assert f"AL_CPUPLL_ENT({mhz}, {nf}, {nr}, {od}, {bw})" in src
+
+
+def test_cpu_assigns_once_default_and_clear():
+    assert bs.cpu_assigns("2100", "4,4", False) == [
+        "cpu_mhz_once=2100",
+        "l2_lat_once=4,4",
+    ]
+    assert bs.cpu_assigns("2000", None, True) == ["cpu_mhz=2000"]
+    assert bs.cpu_assigns(None, "5,5,1", False) == ["l2_lat_once=5,5,1"]
+    assert bs.cpu_assigns("stock", "stock", True) == ["cpu_mhz=", "l2_lat="]
+
+
+@pytest.mark.parametrize("mhz", ["2050", "1500", "2800", "21OO", "", "-2000"])
+def test_cpu_mhz_refused(mhz):
+    with pytest.raises(ValueError):
+        bs.cpu_assigns(mhz, None, False)
+
+
+@pytest.mark.parametrize(
+    "l2", ["3", "1,3", "9,3", "3,6", "3,3,2", "3,3,1,1", "a,b", "3,,3"]
+)
+def test_l2_lat_refused(l2):
+    with pytest.raises(ValueError):
+        bs.cpu_assigns(None, l2, False)
+
+
+def test_cpu_assigns_needs_something():
+    with pytest.raises(ValueError):
+        bs.cpu_assigns(None, None, False)

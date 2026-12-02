@@ -34,7 +34,7 @@ CONFIG_BOOTARGS="console=ttyS0,115200 root=PARTUUID=dcdc291e-9956-48cd-9d7c-4821
 # (DRAM persists). Set it (mw 0x10000000 0xb0075709) to stay at our prompt on the
 # next boot instead of booting off the SSD.
 # Boot profiles (#338, docs/boot-select.md): bootonce (cleared + saveenv BEFORE booting it)
-# else bootdefault picks /boot/awto/<profile>/{uEnv.txt,uImage,unvr.dtb,initrd} on p2;
+# otherwise bootdefault picks /boot/awto/<profile>/{uEnv.txt,uImage,unvr.dtb,initrd} on p2;
 # uEnv.txt sets only bootargs_alt. Profile `usb` = `usb start` + the same files from the USB SSD's p2 (#360). Unset, `fedora`, or any load/bootm failure -> /boot/uImage.
 # Reads only - never a filesystem write (#347). Set from Linux: ./dev.py boot-next.
 # The saved env overrides this (#229): ./dev.py boot-next sync-bootcmd writes this exact string.

@@ -51,6 +51,8 @@ saveenv
 
 ## Our U-Boot (uboot-port) persisted env
 
+- CPU clock / L2 latency keys `cpu_mhz[_once]`, `l2_lat[_once]` (#29): [boot-select.md](boot-select.md#cpu-clock--l2-ram-latency-29).
+
 | var | value |
 |---|---|
 | `bootdelay` | `2` (compiled default `-1` in `alpine_v2_unvr_defconfig`, was ALSO overridden by a stale persisted `-1` until explicitly `setenv`+`saveenv`'d — see gotcha) |

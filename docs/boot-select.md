@@ -47,3 +47,32 @@ awto-uboot picks a **boot profile** from its saved env; Linux sets it over SSH. 
 
 - Copies into `/boot/awto/NAME.new`, sha256-verifies, swaps in. `awto.profile=NAME` appended to bootargs.
 - TrueNAS profiles are staged by `./dev.py truenas-install` (docs/truenas.md).
+
+## CPU clock + L2 RAM latency (#29)
+
+```
+./dev.py boot-next cpu 2100 --l2 4,4 --reboot   # ONE boot: L2 data/tag 4 cycles, then 2100 MHz
+./dev.py boot-next cpu 2000 --default           # every boot (cpu_mhz)
+./dev.py boot-next cpu stock --l2 stock --default   # clear the persistent values
+```
+
+- Env (awto-uboot `board_late_init`, before PCI enumeration; code `uboot-port/board/annapurna/alpine/al_cpupll.c`):
+  - `cpu_mhz` / `cpu_mhz_once`: vendor `al_pll_freq_map_v1_100` rate, 1600-2700 step 100. Anything else is refused and printed.
+  - `l2_lat` / `l2_lat_once`: `D,T[,S]` = L2 data RAM latency 2-8 cycles, tag RAM latency 2-5 cycles, `S=1` adds the 1-cycle data + tag setup. Stock (al_boot) = `3,3`.
+  - `_once` wins over the persistent key of the same pair. If any `_once` is set, both are deleted and `saveenv`'d **before** anything is applied; saveenv failure -> nothing applied.
+  - Unset = no change: strap 1700 MHz, al_boot's L2CTLR.
+- Order: L2 latency first (slower L2 is safe at any clock), then PLL relock (vendor `al_pll_freq_set_v1`, no bypass). Lock poll 120 us; no lock -> previous setup restored and relocked.
+- Console: one `cpupll:` line with EL, ACTLR_EL2, PLL regs/MHz and decoded L2CTLR every boot; then what was applied and the lock time in us.
+- Interactive: `cpupll status | set MHZ | l2 D,T[,S]`.
+- `boot-next status` prints the four keys.
+
+### Where L2CTLR is set, and why U-Boot may change it
+
+- al_boot's AArch64 EL3 agent (copied to phys `0x1000`; `docs/nor-reference/preboot-alboot-a64agent-*`):
+  - `FUN_0102d810` = vendor `al_l2cache_init(1)`: RMN 2096 DFX poll, L2ACTLR, L2CTLR data/tag latency `0b010` (3 cycles) + ECC (bit 21). Runs at EL3, once per cluster, caches off.
+  - `FUN_0102a0e4`: `SCR_EL3 = 0x535`, `ACTLR_EL3 = ACTLR_EL2 = 0x73` (literal at agent offset `0x1030`, `tmp/aarch64-agent.bin`), CPUECTLR.SMPEN; `FUN_0102a12c` erets to EL2h (`SPSR_EL3 = 0x3c9`).
+- Stock U-Boot, awto-uboot and Linux all run at EL2 (PSCI `smc` from awto-uboot reaches a separate EL3 monitor; Linux "started at EL2").
+- AL-324 = one cluster of 4 (MPIDR 0-3) -> one L2CTLR, written by CPU0.
+- Cortex-A57 TRM r1p3 (DDI0488H, "L2 Control Register, EL1"): EL2 write needs `ACTLR_EL3.L2CTLR` (bit 4) - `0x73` has it. `ACTLR_EL3` is unreadable at EL2; U-Boot gates the write on `ACTLR_EL2` bit 4 (same value written by al_boot).
+- TRM: write only with the L2 idle. U-Boot follows the TRM sequence: `dcache_disable()` (flush, MMU + D off), I-cache off, `isb; dsb sy; msr L2CTLR; isb`, caches back on. Secondaries are parked in the EL3 agent (MMU off); no DMA is running at `board_late_init`.
+- The agent's L2 init is guarded by a per-cluster done flag, so PSCI CPU_ON in Linux should not rewrite it. Check from Linux after the first `l2_lat` boot.
