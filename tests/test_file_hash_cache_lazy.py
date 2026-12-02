@@ -95,7 +95,7 @@ def test_pause_stops_at_budget(root, tmp_path):
         pressure_fn=lambda: 99.0,
         sleep=lambda s: time.sleep(0.03),
     )
-    assert hb["hashed"] == 0 and hb["backlog"] == 1 and not hb["complete"]
+    assert hb["hashed"] == 0 and not hb["complete"] and hb["cursor"] is None
     assert hb["pauses"] == 1
 
 
@@ -146,18 +146,19 @@ def test_reverify_skips_recent_and_stamps_verified_at(root, tmp_path, fake_xattr
     fake_xattrs[(str(f), fhc.A_VERIFIED)] = str(int(time.time()) - 100 * DAY).encode()
     first_at = fhc.read_attrs(str(f))["at"]
     hb = run(root, tmp_path, reverify_days=90)
-    assert hb["reverified"] == 1 and hb["reverify_due"] == 0
+    assert hb["reverified"] == 1
     a = fhc.read_attrs(str(f))
     assert a["verified_at"] >= int(time.time()) - 5 and a["at"] == first_at
 
 
-def test_reverify_oldest_first_within_budget(root, tmp_path, fake_xattrs):
-    files = [mk(root, n, n.encode()) for n in "abc"]
+def test_reverify_inline_in_walk_order(root, tmp_path, fake_xattrs, monkeypatch):
+    files = [mk(root, n, n.encode()) for n in "ac"]
     run(root, tmp_path)
-    for f, days in zip(files, (100, 300, 200)):
+    for f in files:
         fake_xattrs[(str(f), fhc.A_VERIFIED)] = str(
-            int(time.time()) - days * DAY
+            int(time.time()) - 100 * DAY
         ).encode()
+    mk(root, "b", b"b")  # unhashed, between the two due files
     order = []
     orig = fhc.hash_and_record
 
@@ -165,12 +166,154 @@ def test_reverify_oldest_first_within_budget(root, tmp_path, fake_xattrs):
         order.append(os.path.basename(path))
         return orig(path, gate, suspects)
 
-    fhc.hash_and_record, saved = spy, orig
-    try:
-        run(root, tmp_path)
-    finally:
-        fhc.hash_and_record = saved
-    assert order == ["b", "c", "a"]
+    monkeypatch.setattr(fhc, "hash_and_record", spy)
+    hb = run(root, tmp_path)
+    assert order == ["a", "b", "c"]
+    assert hb["reverified"] == 2 and hb["hashed"] == 1 and hb["fresh"] == 2
+
+
+# --- resume cursor ---
+
+
+class Clock:
+    """Fake time for scan(): advances only when told."""
+
+    def __init__(self):
+        self.t = time.time()
+
+    def __call__(self):
+        return self.t
+
+
+def _tree(root):
+    """Files in several dirs; returns all walk() paths in order."""
+    for d in ("a", "b", "b/x", "c"):
+        (root / d).mkdir()
+    for rel in ("top1", "a/f1", "a/f2", "b/f3", "b/x/f4", "b/x/f5", "c/f6", "top2"):
+        mk(root, rel, rel.encode())
+    return list(fhc.walk(str(root)))
+
+
+def test_walk_order_and_resume_after_any_cursor(root):
+    full = _tree(root)
+    rels = [os.path.relpath(p, root) for p in full]
+    assert rels == ["top1", "top2", "a/f1", "a/f2", "b/f3", "b/x/f4", "b/x/f5", "c/f6"]
+    for i, rel in enumerate(rels):
+        assert list(fhc.walk(str(root), rel)) == full[i + 1 :]
+    # cursor naming a deleted file still resumes at the right place
+    assert [os.path.relpath(p, root) for p in fhc.walk(str(root), "b/a_gone")] == [
+        "b/f3",
+        "b/x/f4",
+        "b/x/f5",
+        "c/f6",
+    ]
+
+
+def test_walk_prunes_dirs_before_cursor(root, monkeypatch):
+    _tree(root)
+    listed = []
+    orig = os.scandir
+
+    def spy(d):
+        listed.append(os.path.relpath(d, root))
+        return orig(d)
+
+    monkeypatch.setattr(fhc.os, "scandir", spy)
+    out = [os.path.relpath(p, root) for p in fhc.walk(str(root), "b/x/f4")]
+    assert out == ["b/x/f5", "c/f6"]
+    assert "a" not in listed and listed == [".", "b", "b/x", "c"]
+
+
+def test_walk_stops_at_deadline_and_resumes(root, tmp_path, monkeypatch):
+    full = _tree(root)
+    clock = Clock()
+    orig = fhc.hash_and_record
+
+    def slow(path, gate, suspects):  # each hash costs 10 fake seconds
+        r = orig(path, gate, suspects)
+        clock.t += 10
+        return r
+
+    monkeypatch.setattr(fhc, "hash_and_record", slow)
+    sd = tmp_path / "s"
+    seen = []
+    for _ in range(3):
+        hb = fhc.scan(str(root), "t", 25, sd, pressure_fn=lambda: 0.0, clock=clock)
+        seen.append((hb["hashed"], hb["cursor"], hb["complete"]))
+    assert seen == [(3, "a/f1", False), (3, "b/x/f4", False), (2, None, True)]
+    assert all(fhc.read_attrs(p) for p in full)
+    cur = json.loads((sd / "t.cursor.json").read_text())
+    assert cur["cursor"] is None and cur["lap_started"] is None
+
+
+def test_lap_wraps_and_restarts(root, tmp_path):
+    _tree(root)
+    clock = Clock()
+    sd = tmp_path / "s"
+    hb = fhc.scan(str(root), "t", 60, sd, pressure_fn=lambda: 0.0, clock=clock)
+    assert hb["complete"] and hb["walked"] == 8 and hb["lap_started"] == int(clock.t)
+    clock.t += 1000
+    hb = fhc.scan(str(root), "t", 60, sd, pressure_fn=lambda: 0.0, clock=clock)
+    assert hb["complete"] and hb["walked"] == 8 and hb["fresh"] == 8
+    assert hb["lap_started"] == int(clock.t)
+
+
+def test_walk_is_throttled(root, tmp_path, monkeypatch):
+    for i in range(250):
+        mk(root, f"f{i:03d}")
+    run(root, tmp_path)  # hash everything; later passes only walk
+    calls = []
+    hb = fhc.scan(
+        str(root), "t", 60, tmp_path / "s", pressure_fn=lambda: calls.append(1) or 0.0
+    )
+    assert hb["fresh"] == 250 and len(calls) == 3  # files 0, 100, 200
+    # pressure rises after the first gate: walk pauses, then stops at the budget with a cursor
+    clock = Clock()
+    calls.clear()
+
+    def tick(s):
+        clock.t += s
+
+    def rising():
+        calls.append(1)
+        return 0.0 if len(calls) == 1 else 99.0
+
+    hb = fhc.scan(
+        str(root),
+        "t",
+        30,
+        tmp_path / "s",
+        pressure_fn=rising,
+        sleep=tick,
+        clock=clock,
+    )
+    assert not hb["complete"] and hb["walked"] == 100 and hb["cursor"] == "f099"
+    assert hb["pauses"] == 1 and hb["paused_s"] >= 30
+
+
+def test_long_file_skipped_after_two_failed_passes(root, tmp_path, monkeypatch):
+    mk(root, "a", b"a")
+    mk(root, "b", b"b")
+    clock = Clock()
+    orig = fhc.hash_and_record
+
+    def huge_b(path, gate, suspects):
+        if path.endswith("/b"):
+            clock.t += 100
+            gate()  # past the deadline: raises BudgetExpired
+        return orig(path, gate, suspects)
+
+    monkeypatch.setattr(fhc, "hash_and_record", huge_b)
+    sd = tmp_path / "s"
+    scan = lambda: fhc.scan(  # noqa: E731
+        str(root), "t", 60, sd, pressure_fn=lambda: 0.0, clock=clock
+    )
+    hb = scan()
+    assert hb["hashed"] == 1 and hb["cursor"] == "a" and hb["skipped_long"] == 0
+    hb = scan()
+    assert hb["skipped_long"] == 1 and hb["cursor"] == "b" and not hb["complete"]
+    hb = scan()
+    assert hb["complete"] and hb["walked"] == 0
 
 
 def test_older_xattrs_without_verified_at_use_at(root, tmp_path, fake_xattrs):

@@ -4,12 +4,12 @@
 """Lazy SHA-256 cache in user.* xattrs on woomera's data filesystems (#378, #390).
 
   ./dev.py file-hash install|uninstall   # copy to the box, systemd timers per filesystem
-  ./dev.py file-hash status              # heartbeat + backlog per filesystem; exit 1 if suspects
+  ./dev.py file-hash status              # heartbeat + lap progress per filesystem; exit 1 if suspects
   ./dev.py file-hash get PATH            # state of one file (path on the box); exit 0 fresh 1 unhashed 2 stale 3 suspect
   ./dev.py file-hash request PATH [--wait S]   # ask the box to rehash one file now
   python3 file-hash-cache.py scan ROOT --name NAME [--budget-s N] [--window HH:MM-HH:MM|off] [--reverify-days N]
 
-Schema, throttling, re-verify and request spool: docs/file-hash-cache.md.
+Schema, throttling, resume cursor, re-verify and request spool: docs/file-hash-cache.md.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -57,14 +58,16 @@ PSI_PATH = "/proc/pressure/io"
 PAUSE_POLL_S = 2.0
 DEFAULT_WINDOW = "off"  # Dan 2026-12-02: hash any time; the I/O-pressure back-off keeps it out of the way
 REVERIFY_DAYS = 90
-REVERIFY_CAND_MAX = 50000  # bounds memory; the oldest-verified files are kept
+# Walk checks pressure every 100 files: one /proc read is noise against 100 files' metadata I/O,
+# and a cold walk still yields within seconds.
+WALK_GATE_FILES = 100
 SUSPECT_LIST_MAX = 50  # heartbeat list cap; the full set is in NAME.suspects.json
 RESULT_TTL_S = 86400  # a result unread after a day is abandoned
 STATE_DIR = Path("/var/lib/awto-filehash")
 FILESYSTEMS = {"mirror": "/srv/mirror", "single": "/srv/single"}
 # Timer fires 5 min after a pass ends; pass budget 10 min -> a healthy cycle is <= 15 min.
 BUDGET_S = 600
-TIMEOUT_S = 720  # 1.2 x budget: the last hashed file may overrun the budget
+TIMEOUT_S = 720  # 1.2 x budget: past the deadline a pass does at most one 32 MiB gate step + one stat
 INTERVAL_S = BUDGET_S + 300
 # Worst case for a request: a pass just started (<= TIMEOUT_S), then the 5 min gap, then the next pass serves it.
 WAIT_MAX_S = TIMEOUT_S + 300
@@ -232,6 +235,8 @@ class Throttle:
         self.clock = clock
 
     def __call__(self) -> None:
+        if self.clock() > self.deadline:
+            raise BudgetExpired()
         if self.pressure_fn() <= PSI_PAUSE_ABOVE:
             return
         self.hb["pauses"] += 1
@@ -246,11 +251,44 @@ class Throttle:
             self.hb["paused_s"] += int(self.clock() - t0)
 
 
-def walk(root: str):
-    for dirpath, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for name in sorted(files):
-            yield os.path.join(dirpath, name)
+def walk_key(rel: str) -> tuple:
+    """Sort key matching walk() order: a dir's files (sorted) come before its subdirs (sorted)."""
+    parts = rel.split(os.sep)
+    return tuple((1, p) for p in parts[:-1]) + ((0, parts[-1]),)
+
+
+def walk(root: str, after: str | None = None):
+    """Non-directory entries under root in a fixed order; only those after `after` (root-relative)."""
+    yield from _walk(root, (), walk_key(after) if after else None)
+
+
+def _walk(d: str, prefix: tuple, ck: tuple | None):
+    files, dirs = [], []
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                try:
+                    isdir = e.is_dir(follow_symlinks=False)
+                except OSError:
+                    isdir = False
+                if not isdir:
+                    files.append(e.name)
+                elif e.name not in SKIP_DIRS:
+                    dirs.append(e.name)
+    except OSError as e:
+        log(f"{d}: {e}")
+        return
+    for name in sorted(files):
+        if ck is None or prefix + ((0, name),) > ck:
+            yield os.path.join(d, name)
+    for name in sorted(dirs):
+        p = prefix + ((1, name),)
+        sub = ck
+        if ck is not None and ck[: len(p)] != p:
+            if p < ck:
+                continue  # whole subtree sorts before the cursor: not even listed
+            sub = None
+        yield from _walk(os.path.join(d, name), p, sub)
 
 
 def describe(path: str, now: float | None = None) -> dict:
@@ -332,6 +370,22 @@ def load_suspects(state_dir: Path, name: str) -> dict:
     return keep
 
 
+def cursor_file(state_dir: Path, name: str) -> Path:
+    return state_dir / f"{name}.cursor.json"
+
+
+def load_cursor(state_dir: Path, name: str, root: str) -> dict:
+    """Resume point of the current lap: last path done (root-relative); None = lap start."""
+    cur = {"root": root, "cursor": None, "lap_started": None, "stuck": None}
+    try:
+        raw = json.loads(cursor_file(state_dir, name).read_text())
+    except (OSError, ValueError):
+        return cur
+    if isinstance(raw, dict) and raw.get("root") == root:
+        cur.update({k: raw.get(k) for k in ("cursor", "lap_started", "stuck")})
+    return cur
+
+
 def atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text)
@@ -345,15 +399,16 @@ def new_heartbeat(name: str, root: str, started: float, window) -> dict:
         "started": int(started),
         "finished": None,
         "complete": False,
+        "cursor": None,
+        "lap_started": None,
+        "walked": 0,
         "hashed": 0,
         "fresh": 0,
         "settling": 0,
         "errors": 0,
-        "backlog": 0,
-        "oldest_backlog_age_s": 0,
+        "skipped_long": 0,
         "interval_s": INTERVAL_S,
         "reverified": 0,
-        "reverify_due": 0,
         "suspect_count": 0,
         "suspects": [],
         "pauses": 0,
@@ -440,24 +495,27 @@ def scan(
     reverify_days: float = REVERIFY_DAYS,
     pressure_fn=read_pressure,
     sleep=time.sleep,
+    clock=time.time,
 ) -> dict:
-    """One resumable pass. Returns the heartbeat dict (also written to state_dir/NAME.json)."""
-    started = time.time()
+    """One pass of a lap, resumed from the cursor. Returns the heartbeat (also state_dir/NAME.json)."""
+    started = clock()
     deadline = started + budget_s
     state_dir.mkdir(parents=True, exist_ok=True)
     hb = new_heartbeat(name, root, started, window)
     suspects = load_suspects(state_dir, name)
-    th = Throttle(deadline, hb, pressure_fn, sleep, time.time)
+    cur = load_cursor(state_dir, name, root)
+    th = Throttle(deadline, hb, pressure_fn, sleep, clock)
 
     def finish() -> dict:
-        hb["finished"] = int(time.time())
+        hb["finished"] = int(clock())
         hb["suspect_count"] = len(suspects)
         hb["suspects"] = list(suspects.values())[:SUSPECT_LIST_MAX]
         atomic_write(suspects_file(state_dir, name), json.dumps(suspects))
+        atomic_write(cursor_file(state_dir, name), json.dumps(cur))
         atomic_write(state_dir / f"{name}.json", json.dumps(hb))
         return hb
 
-    hb["requests"] = process_requests(state_dir, name, root, deadline, suspects)
+    hb["requests"] = process_requests(state_dir, name, root, deadline, suspects, clock)
     if not in_window(window, time.localtime(started)):
         prev_f = state_dir / f"{name}.json"
         try:
@@ -473,71 +531,69 @@ def scan(
             hb["note"] = "outside run window"
         return finish()
 
-    out_of_time = False
+    if cur["cursor"] is None and cur["lap_started"] is None:
+        cur["lap_started"] = int(started)
+    hb["lap_started"] = cur["lap_started"]
     cutoff = started - reverify_days * 86400
-    cands: list = []
-    due = 0
-    for path in walk(root):
-        try:
-            st = os.lstat(path)
-            if not os.path.isfile(path) or os.path.islink(path):
-                continue
-            attrs = read_attrs(path)
-            if not is_stale(st, attrs):
-                hb["fresh"] += 1
-                if path not in suspects and attrs["verified_at"] < cutoff:
-                    due += 1
-                    cands.append((attrs["verified_at"], path))
-                    if len(cands) > 2 * REVERIFY_CAND_MAX:
-                        cands.sort()
-                        del cands[REVERIFY_CAND_MAX:]
-                continue
-            age = started - st.st_mtime
-            if age < SETTLE_S:
-                hb["settling"] += 1
-                continue
-            if out_of_time or time.time() > deadline:
-                out_of_time = True
-                hb["backlog"] += 1
-                hb["oldest_backlog_age_s"] = max(hb["oldest_backlog_age_s"], int(age))
-                continue
-            try:
-                outcome = hash_and_record(path, th, suspects)
-            except BudgetExpired:
-                out_of_time = True
-                hb["backlog"] += 1
-                hb["oldest_backlog_age_s"] = max(hb["oldest_backlog_age_s"], int(age))
-                continue
-            if outcome == "hashed":
-                hb["hashed"] += 1
-            else:
-                hb["settling"] += 1
-        except OSError as e:
-            hb["errors"] += 1
-            log(f"{path}: {e}")
-    hb["complete"] = not out_of_time
-    if not out_of_time:
-        cands.sort()
-        done = 0
-        for _, path in cands:
-            if time.time() > deadline:
-                break
-            try:
-                outcome = hash_and_record(path, th, suspects)
-            except BudgetExpired:
-                break
-            except OSError as e:
-                hb["errors"] += 1
-                log(f"{path}: {e}")
-                done += 1
-                continue
-            done += 1
+
+    def visit(path: str) -> None:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return
+        attrs = read_attrs(path)
+        if not is_stale(st, attrs):
+            hb["fresh"] += 1
+            if path in suspects or attrs["verified_at"] >= cutoff:
+                return
+            outcome = hash_and_record(path, th, suspects)  # bitrot re-verify, inline
             if outcome == "verified":
                 hb["reverified"] += 1
             elif outcome == "settling":
                 hb["settling"] += 1
-        due -= done
-    hb["reverify_due"] = due
+            return
+        if started - st.st_mtime < SETTLE_S:
+            hb["settling"] += 1
+            return
+        outcome = hash_and_record(path, th, suspects)
+        hb["hashed" if outcome == "hashed" else "settling"] += 1
+
+    last = None  # last path finished this pass
+    stopped = False
+    for path in walk(root, cur["cursor"]):
+        try:
+            if clock() > deadline:
+                raise BudgetExpired()
+            if hb["walked"] % WALK_GATE_FILES == 0:
+                th()
+        except BudgetExpired:
+            stopped = True
+            break
+        hb["walked"] += 1
+        rel = os.path.relpath(path, root)
+        try:
+            visit(path)
+        except BudgetExpired:
+            stopped = True
+            # A file that outlasts the budget twice in a row would pin the cursor: defer it a lap.
+            if cur["stuck"] == rel:
+                hb["skipped_long"] += 1
+                log(f"{path}: unfinished in two passes, skipped until next lap")
+                cur["stuck"] = None
+                last = path
+            else:
+                cur["stuck"] = rel
+            break
+        except OSError as e:
+            hb["errors"] += 1
+            log(f"{path}: {e}")
+        last = path
+    if stopped:
+        if last is not None:
+            cur["cursor"] = os.path.relpath(last, root)
+    else:
+        cur.update(cursor=None, lap_started=None, stuck=None)
+        hb["complete"] = True
+    hb["cursor"] = cur["cursor"]
     return finish()
 
 
@@ -546,20 +602,27 @@ def describe_heartbeat(hb: dict | None, now: float) -> str:
         return "no heartbeat: never ran"
     age = now - (hb["finished"] or hb["started"])
     stalled = age > STALL_FACTOR * hb["interval_s"]
+    if hb["complete"]:
+        pos = "lap complete"
+    else:
+        pos = f"resumes after {hb.get('cursor') or '(lap start)'}"
+    if hb.get("lap_started"):
+        pos += f", lap started {int(now - hb['lap_started'])}s ago"
     extra = ""
     if hb.get("note"):
         extra += f" [{hb['note']}]"
     extra += (
-        f"; reverified {hb.get('reverified', 0)} (due {hb.get('reverify_due', 0)}), "
+        f"; reverified {hb.get('reverified', 0)}, "
         f"paused {hb.get('pauses', 0)}x/{hb.get('paused_s', 0)}s, requests {hb.get('requests', 0)}"
     )
+    if hb.get("skipped_long"):
+        extra += f"; skipped_long {hb['skipped_long']}"
     if hb.get("suspect_count"):
         extra += f"; SUSPECT {hb['suspect_count']}"
     return (
-        f"{'STALLED ' if stalled else ''}last pass ended {int(age)}s ago "
-        f"({'complete' if hb['complete'] else 'budget hit'}): hashed {hb['hashed']}, "
-        f"fresh {hb['fresh']}, settling {hb['settling']}, errors {hb['errors']}, "
-        f"backlog {hb['backlog']} (oldest {hb['oldest_backlog_age_s']}s){extra}"
+        f"{'STALLED ' if stalled else ''}last pass ended {int(age)}s ago ({pos}): "
+        f"walked {hb.get('walked', 0)}, hashed {hb['hashed']}, fresh {hb['fresh']}, "
+        f"settling {hb['settling']}, errors {hb['errors']}{extra}"
     )
 
 
