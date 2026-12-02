@@ -5,7 +5,9 @@
 
   ./dev.py cpu-pll status              # decode the CPU PLL (read-only)
   ./dev.py cpu-pll set MHZ             # plan only: old -> new register values
-  ./dev.py cpu-pll set MHZ --go        # bypass -> program -> relock -> unbypass
+  ./dev.py cpu-pll set MHZ --go        # program -> relock (vendor sequence)
+  ./dev.py cpu-pll install MHZ         # boot timer: apply MHZ 120 s after every boot (and now)
+  ./dev.py cpu-pll uninstall           # remove the boot timer (stock 1700 from the next boot)
   ./dev.py cpu-pll bench               # one-core stress-ng int64 bogo ops/s (scales with core clock)
 
 - PLL is REV1 (status_7 revision 0). Values come from the vendor HAL's al_pll_freq_map_v1_100 only.
@@ -177,6 +179,71 @@ def box_main(argv: list[str]) -> int:
     return 2
 
 
+BOX_COPY = "/usr/local/sbin/awto-cpu-pll.py"
+UNIT = "awto-cpu-mhz"
+# Applied 120 s after boot, so a clock that fails at boot leaves time to ssh in and `uninstall`.
+UNIT_TEXT = """[Unit]
+Description=awto CPU clock {mhz} MHz via runtime PLL relock (#29)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {copy} --local set {mhz} --go
+"""
+TIMER_TEXT = """[Unit]
+Description=apply the awto CPU clock 120 s after boot (#29)
+
+[Timer]
+OnBootSec=120
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+def install(host: str, mhz: int) -> int:
+    """Copy the tool to the box and enable the boot timer; applies the clock now as well."""
+    if mhz not in V1_100:
+        print(f"refused: {mhz} MHz not in {sorted(V1_100)}")
+        return 2
+    d = "/etc/systemd/system"
+    for path, text in (
+        (f"{d}/{UNIT}.service", UNIT_TEXT.format(mhz=mhz, copy=BOX_COPY)),
+        (f"{d}/{UNIT}.timer", TIMER_TEXT),
+    ):
+        subprocess.run(
+            ["ssh", host, f"cat > {path}"],
+            input=text,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    r = subprocess.run(
+        [
+            "ssh",
+            host,
+            f"install -m 755 /root/cpu-pll.py {BOX_COPY} && systemctl daemon-reload && "
+            f"systemctl enable --now {UNIT}.timer && systemctl start {UNIT}.service && "
+            f"systemctl is-enabled {UNIT}.timer && python3 {BOX_COPY} --local status",
+        ],
+        text=True,
+        timeout=60,  # copy + daemon-reload + one relock: a few seconds; expiry = box hung, see #29
+    )
+    return r.returncode
+
+
+def uninstall(host: str) -> int:
+    return subprocess.run(
+        [
+            "ssh",
+            host,
+            f"systemctl disable --now {UNIT}.timer; rm -f /etc/systemd/system/{UNIT}.service "
+            f"/etc/systemd/system/{UNIT}.timer {BOX_COPY}; systemctl daemon-reload; echo removed",
+        ],
+        text=True,
+        timeout=30,  # three file removals and a reload
+    ).returncode
+
+
 def main() -> int:
     argv = sys.argv[1:]
     if "--local" in argv:
@@ -197,6 +264,10 @@ def main() -> int:
         ],
         check=True,
     )
+    if argv[:1] == ["install"] and len(argv) == 2:
+        return install(f"root@{WOOMERA_DATA_IP}", int(argv[1]))
+    if argv[:1] == ["uninstall"]:
+        return uninstall(f"root@{WOOMERA_DATA_IP}")
     r = subprocess.run(
         [
             "ssh",

@@ -81,6 +81,8 @@ Full verified list with file:line: issue #381 comment of 2026-11-24.
 | Change | Stock | Evidence |
 |---|---|---|
 | Linux 4.x -> mainline 7.4-rc4 | differs | #4, #6, #13, #41; branch awto-au/linux `unvr/port-7.4-rc4` |
+| CPU clock 1700 -> 2000 MHz: runtime CPU PLL relock 120 s after boot (`./dev.py cpu-pll install 2000`, timer `awto-cpu-mhz`) | `differs` (strap 1700 MHz) | #29, 2026-12-02: single-core bench +17.9 % (ratio 1.179, expected 1.176); 60 s CPU+memory stress-ng --verify pass; 2100 hangs under Linux (runs only with memory quiet), 2200 hangs even then |
+| Boot from USB SSD (Micron 480 GB) by default, fallback to the SATA SSD | `differs` (stock boots NAND/USB stick) | #360 closed 2026-12-02: fallback and default boot both tested |
 | awto-uboot 2026.x chained from NAND; boot profiles from SSD without a console | differs | #216, docs/boot-select.md |
 | RTC works at 400 kHz I2C (no ABORT wedge) | n/a (4.19 has no abort code) | #86 |
 | Reboot via SP805 restart handler | differs | #51 |

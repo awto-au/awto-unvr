@@ -1366,7 +1366,7 @@ def cmd_io_tune(extra: list[str]) -> int:
 
 @command(
     "runtime CPU PLL overclock on woomera: status, set MHZ (plan; --go writes), bench (scripts/cpu-pll.py, #29)",
-    args="status | set MHZ [--go] | bench",
+    args="status | set MHZ [--go] | bench | install MHZ | uninstall",
     kind="action",
 )
 def cmd_cpu_pll(extra: list[str]) -> int:
