@@ -372,6 +372,8 @@ def test_suspect_cleared_when_file_legitimately_changes(root, tmp_path, fake_xat
 
 def test_status_exit_nonzero_with_suspects(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(fhc, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(fhc, "FILESYSTEMS", {"mirror": "/m", "single": "/s"})
+    monkeypatch.setattr(fhc.os.path, "ismount", lambda p: p == "/m")
     hb = fhc.new_heartbeat("mirror", "/srv/mirror", time.time(), None)
     hb.update(finished=int(time.time()), complete=True, suspect_count=1)
     hb["suspects"] = [{"path": "/x", "stored": "a", "got": "b"}]
@@ -381,6 +383,8 @@ def test_status_exit_nonzero_with_suspects(monkeypatch, tmp_path, capsys):
     hb.update(suspect_count=0, suspects=[])
     (tmp_path / "mirror.json").write_text(json.dumps(hb))
     assert fhc.cmd_status_here() == 0
+    out = capsys.readouterr().out
+    assert "single: not mounted (/s)" in out and "STALLED" not in out.split("single")[1]
 
 
 def test_changed_during_reread_is_settling(root, tmp_path, fake_xattrs):

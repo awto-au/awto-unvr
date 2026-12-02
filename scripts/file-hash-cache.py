@@ -649,7 +649,12 @@ def describe_heartbeat(hb: dict | None, now: float) -> str:
 
 def cmd_status_here() -> int:
     rc = 0
-    for name in FILESYSTEMS:
+    for name, root in FILESYSTEMS.items():
+        if not os.path.ismount(
+            root
+        ):  # unit is skipped by its mount condition: not a stall
+            print(f"{name}: not mounted ({root})")
+            continue
         f = STATE_DIR / f"{name}.json"
         hb = json.loads(f.read_text()) if f.exists() else None
         print(f"{name}: {describe_heartbeat(hb, time.time())}")
