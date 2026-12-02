@@ -70,6 +70,29 @@ def main() -> int:
 
     run(["scp", *opts, str(KERNEL), f"{host}:/boot/uImage"], "kernel -> /boot/uImage")
     run(["scp", *opts, str(DTB), f"{host}:/boot/unvr.dtb"], "dtb -> /boot/unvr.dtb")
+    # Booted from a profile (e.g. usb on the Micron)? awto-uboot loads /boot/awto/<p>/, not /boot/uImage.
+    prof = subprocess.run(
+        [
+            "ssh",
+            *opts,
+            host,
+            "grep -o 'awto.profile=[^ ]*' /proc/cmdline | tail -1 | cut -d= -f2",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,  # one ssh round trip; expiry raises with the command named
+    ).stdout.strip()
+    if prof and prof != "fedora":
+        d = f"/boot/awto/{prof}"
+        run(
+            [
+                "ssh",
+                *opts,
+                host,
+                f"test -d {d} && cp /boot/uImage /boot/unvr.dtb {d}/ && sync",
+            ],
+            f"kernel+dtb -> {d} (booted profile)",
+        )
     log("modules: already synced by publish-fedora")
     log("DONE - kernel+DTB on the SSD.")
 
