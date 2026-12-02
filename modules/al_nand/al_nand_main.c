@@ -19,6 +19,7 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
@@ -51,9 +52,9 @@
  *   waits for:  the controller's command FIFO to go empty
  *   expected:   a 32-entry FIFO (AL_NAND_CMD_FIFO_DEPTH) at 375 MHz drains in
  *               well under 1 us; the device-side cycle is tWH/tWRP, tens of ns
- *   limit:      64 us (64 x 1 us polls) - ~64x the worst case, the floor at
- *               which udelay(1) granularity is still meaningful
- *   on expiry:  -ETIMEDOUT, logged; the caller aborts the operation
+ *   limit:      64 us (1 us polls, timed by ktime) - ~64x the worst case,
+ *               the floor at which udelay(1) granularity is still meaningful
+ *   on expiry:  -ETIMEDOUT with the limit and elapsed time; the caller aborts
  *
  * NOT the bound while an array operation is in flight (nand->array_busy): an
  * entry behind it retires only once the DEVICE asserts ready, so its duration
@@ -61,6 +62,19 @@
  * and al_nand_wait_cmd_fifo_empty() (#276).
  */
 #define AL_NAND_CMD_FIFO_POLL_US 64
+
+/*
+ * Command-FIFO drain behind data-out (nand->data_out_pending, #320).
+ *   waits for:  the controller to clock buffered data + parity to the device
+ *   expected:   (one codeword + ecc_bytes) x tWC of the programmed ONFI mode
+ *   limit:      1.25x that, plus AL_NAND_CMD_FIFO_POLL_US for the CMD entries
+ *   on expiry:  as above. See al_nand_cmd_fifo_limit_us().
+ */
+#define AL_NAND_DATA_OUT_MARGIN_NUM 5
+#define AL_NAND_DATA_OUT_MARGIN_DEN 4
+
+/* ONFI SDR mode 0 tWC_min (ps): the slowest, until setup_interface() runs. */
+#define AL_NAND_TWC_MODE0_PS 100000
 
 /*
  * Device ready/busy poll - a FIFO containing a WAIT_FOR_READY entry.
@@ -112,10 +126,18 @@ struct al_nand_data {
 	u32 cw_size;
 	unsigned long clk_khz;
 
-	/* HW ECC occupies oobsize-ecc_offset bytes starting at ecc_offset.
-	 * v7.3 dropped struct nand_ecclayout, so the driver keeps them. */
+	/* HW ECC parity: ecc_bytes (the HAL's per-codeword spare count x
+	 * codewords) at OOB ecc_offset. v7.3 dropped struct nand_ecclayout. */
 	u32 ecc_offset;
 	u32 ecc_bytes;
+
+	/* WE# cycle time (ps) of the programmed ONFI mode, from the core's
+	 * timings in setup_interface(). Sizes the data-out FIFO bound. */
+	u32 twc_ps;
+
+	/* write_buf() or SPARE_WRITE_COUNT queued data the controller may not
+	 * have clocked out yet; cleared once the command FIFO drains. */
+	bool data_out_pending;
 
 	struct completion complete;
 	int irq;
@@ -350,45 +372,90 @@ static int al_nand_wait_dev_ready(struct al_nand_data *nand, const char *op)
 
 	do {
 		if (al_nand_cmd_buff_is_empty(&nand->nand_obj))
-			return 0;
+			goto drained;
 		cond_resched();
 	} while (time_before(jiffies, deadline));
 
 	if (al_nand_cmd_buff_is_empty(&nand->nand_obj))
-		return 0;
+		goto drained;
 
 	dev_err(nand->dev,
 		"%s: device not ready after %u ms (elapsed %u ms)\n", op,
 		nand->rdy_poll_ms, jiffies_to_msecs(jiffies - start));
 
 	return -ETIMEDOUT;
+
+drained:
+	nand->data_out_pending = false;
+	return 0;
 }
 
 /*
- * Drain the FIFO after a CMD/ADDRESS entry. See AL_NAND_CMD_FIFO_POLL_US.
+ * FIFO drain bound: 64 us for CMD/ADDRESS entries alone; behind data-out add
+ * 1.25 x (one codeword + ecc_bytes) x tWC. Only the limit grows - a FIFO that
+ * drains sooner returns as soon as it does.
+ */
+static unsigned int al_nand_cmd_fifo_limit_us(struct al_nand_data *nand)
+{
+	unsigned long ns;
+
+	if (!nand->data_out_pending)
+		return AL_NAND_CMD_FIFO_POLL_US;
+
+	ns = DIV_ROUND_UP((unsigned long)(nand->chip.ecc.size + nand->ecc_bytes) *
+				  nand->twc_ps, 1000);
+
+	return AL_NAND_CMD_FIFO_POLL_US +
+	       DIV_ROUND_UP(ns * AL_NAND_DATA_OUT_MARGIN_NUM,
+			    AL_NAND_DATA_OUT_MARGIN_DEN * 1000);
+}
+
+/*
+ * Drain the FIFO after a CMD/ADDRESS/SPARE entry; op and arg name it in the log.
+ * Bound: al_nand_cmd_fifo_limit_us().
  *
  * While an array operation is in flight the entry cannot retire before the
  * device is ready, so the ready bound applies instead. Applying the 64 us bound
  * there latched a timeout on every erase (#276), which waitfunc() then reported
  * while tBERS was still running (#302).
  */
-static int al_nand_wait_cmd_fifo_empty(struct al_nand_data *nand)
+static int al_nand_wait_cmd_fifo_empty(struct al_nand_data *nand,
+				       const char *op, unsigned int arg)
 {
-	unsigned int i;
+	unsigned int limit_us;
+	ktime_t start;
+	s64 elapsed_us;
 
 	if (nand->array_busy)
 		return al_nand_wait_dev_ready(nand, "command behind array op");
 
-	for (i = 0; i < AL_NAND_CMD_FIFO_POLL_US; i++) {
-		if (al_nand_cmd_buff_is_empty(&nand->nand_obj))
-			return 0;
-		udelay(1);
-	}
+	/* Common case: already empty, no clock read. */
+	if (al_nand_cmd_buff_is_empty(&nand->nand_obj))
+		goto drained;
 
-	dev_err(nand->dev, "command FIFO still busy after %u us\n",
-		AL_NAND_CMD_FIFO_POLL_US);
+	limit_us = al_nand_cmd_fifo_limit_us(nand);
+	start = ktime_get();
+	do {
+		udelay(1);
+		if (al_nand_cmd_buff_is_empty(&nand->nand_obj))
+			goto drained;
+		elapsed_us = ktime_us_delta(ktime_get(), start);
+	} while (elapsed_us < limit_us);
+
+	/* Preempted between the poll and the clock read: look once more. */
+	if (al_nand_cmd_buff_is_empty(&nand->nand_obj))
+		goto drained;
+
+	dev_err(nand->dev,
+		"%s 0x%x: command FIFO still busy after %lld us (limit %u us, %s)\n",
+		op, arg, elapsed_us, limit_us,
+		nand->data_out_pending ? "behind data-out" : "cmd/addr only");
 
 	return -ETIMEDOUT;
+
+drained:
+	nand->data_out_pending = false;
+	return 0;
 }
 
 static void al_nand_cmd_ctrl(struct nand_chip *chip, int dat,
@@ -420,8 +487,11 @@ static void al_nand_cmd_ctrl(struct nand_chip *chip, int dat,
 
 	al_nand_cmd_single_execute(&nand->nand_obj, cmd);
 
-	/* The entry is a CMD/ADDRESS cycle; bound chosen by array_busy. */
-	al_nand_err_set(nand, al_nand_wait_cmd_fifo_empty(nand));
+	/* The entry is a CMD/ADDRESS cycle; bound chosen by array_busy and
+	 * data_out_pending (RNDIN behind write_buf()). */
+	al_nand_err_set(nand, al_nand_wait_cmd_fifo_empty(
+				      nand, type == AL_NAND_COMMAND_TYPE_CMD ?
+						    "CMD" : "ADDR", dat & 0xff));
 
 	if (dat == NAND_CMD_PAGEPROG && (ctrl & NAND_CLE)) {
 		cmd = AL_NAND_CMD_SEQ_ENTRY(
@@ -571,6 +641,9 @@ static void al_nand_write_buf(struct nand_chip *chip, const u8 *buf, int len)
 			&nand->nand_obj,
 			AL_NAND_COMMAND_TYPE_DATA_WRITE_COUNT, cw_size);
 
+	/* The next FIFO drain waits for this data to reach the device. */
+	nand->data_out_pending = true;
+
 	while (len > 0) {
 		/* write_buf() is void: latch the failure, see "error latch". */
 		ret = al_nand_wait_for_irq(nand, AL_NAND_INTR_STATUS_BUF_WRRDY);
@@ -619,8 +692,8 @@ static int al_nand_waitfunc(struct nand_chip *chip)
 /********************************* OOB layout *********************************/
 /******************************************************************************/
 
-/* HW ECC covers one region: [ecc_offset, oobsize). Bytes 0..1 are the bad-block
- * marker, so free OOB is [2, ecc_offset). */
+/* HW ECC parity is one region, [ecc_offset, ecc_offset + ecc_bytes) (#275).
+ * Bytes 0..1 are the bad-block marker; free OOB is the rest, either side. */
 static int al_nand_ooblayout_ecc(struct mtd_info *mtd, int section,
 				 struct mtd_oob_region *region)
 {
@@ -639,14 +712,23 @@ static int al_nand_ooblayout_free(struct mtd_info *mtd, int section,
 				  struct mtd_oob_region *region)
 {
 	struct al_nand_data *nand = to_al_nand(mtd_to_nand(mtd));
+	u32 ecc_end = nand->ecc_offset + nand->ecc_bytes;
+	bool head = nand->ecc_offset > 2;
 
-	if (section || nand->ecc_offset < 2)
-		return -ERANGE;
+	/* Section 0: [2, ecc_offset) if non-empty; then [ecc_end, oobsize). */
+	if (head && section == 0) {
+		region->offset = 2;
+		region->length = nand->ecc_offset - 2;
+		return 0;
+	}
 
-	region->offset = 2;
-	region->length = nand->ecc_offset - 2;
+	if (section == (head ? 1 : 0) && ecc_end < mtd->oobsize) {
+		region->offset = ecc_end;
+		region->length = mtd->oobsize - ecc_end;
+		return 0;
+	}
 
-	return 0;
+	return -ERANGE;
 }
 
 static const struct mtd_ooblayout_ops al_nand_ooblayout_ops = {
@@ -826,11 +908,13 @@ static int al_nand_ecc_write_page(struct nand_chip *chip, const u8 *buf,
 	al_nand_cmd_single_execute(&nand->nand_obj, cmd);
 
 	/* Hand the controller's ECC bytes to the device's OOB. */
+	nand->data_out_pending = true;
 	al_nand_send_byte_count_cmd(&nand->nand_obj,
 				    AL_NAND_COMMAND_TYPE_SPARE_WRITE_COUNT,
 				    nand->ecc_bytes);
 
-	ret = al_nand_wait_cmd_fifo_empty(nand);
+	ret = al_nand_wait_cmd_fifo_empty(nand, "SPARE_WRITE",
+					  nand->ecc_bytes);
 	/* RNDIN's own FIFO drain is latched by cmd_ctrl(). */
 	ret = al_nand_err_report(nand, ret);
 
@@ -965,7 +1049,8 @@ static void al_nand_write_byte(struct nand_chip *chip, u8 byte)
 	al_nand_cmd_single_execute(
 		&nand->nand_obj,
 		AL_NAND_CMD_SEQ_ENTRY(AL_NAND_COMMAND_TYPE_STATUS_WRITE, byte));
-	al_nand_err_set(nand, al_nand_wait_cmd_fifo_empty(nand));
+	al_nand_err_set(nand,
+			al_nand_wait_cmd_fifo_empty(nand, "STATUS_WRITE", byte));
 }
 
 /*
@@ -977,11 +1062,16 @@ static int al_nand_setup_interface(struct nand_chip *chip, int chipnr,
 				   const struct nand_interface_config *conf)
 {
 	struct al_nand_data *nand = to_al_nand(chip);
+	const struct nand_sdr_timings *sdr;
 	int ret;
 
 	if (!nand_interface_is_sdr(conf) ||
 	    conf->timings.mode > AL_NAND_MAX_ONFI_TIMING_MODE)
 		return -EOPNOTSUPP;
+
+	sdr = nand_get_sdr_timings(conf);
+	if (IS_ERR(sdr))
+		return PTR_ERR(sdr);
 
 	if (chipnr == NAND_DATA_IFACE_CHECK_ONLY)
 		return 0;
@@ -1000,6 +1090,10 @@ static int al_nand_setup_interface(struct nand_chip *chip, int chipnr,
 			conf->timings.mode);
 		return -EIO;
 	}
+
+	/* The controller now runs this mode: size the data-out bound from it. */
+	if (sdr->tWC_min)
+		nand->twc_ps = sdr->tWC_min;
 
 	return 0;
 }
@@ -1096,10 +1190,17 @@ static int al_nand_attach_chip(struct nand_chip *chip)
 			 chip->parameters.onfi->tBERS, nand->rdy_poll_ms);
 	}
 
-	/* ECC region is whatever the boot-time config left between the end of
-	 * the page and the spare-area offset the controller was programmed with
-	 * - the bootloader's layout, which must be matched exactly to read what
-	 * it wrote. */
+	/* Program the final config first: the parity count below is read back
+	 * from the HAL, which takes it from the config dev_config() stored. */
+	ret = al_nand_dev_config(&nand->nand_obj, &nand->dev_props,
+				 &nand->ecc_config);
+	if (ret) {
+		dev_err(nand->dev, "dev_config failed\n");
+		return -EIO;
+	}
+
+	/* Parity starts at the spare-area offset the bootloader programmed - its
+	 * layout, which must be matched exactly to read what it wrote. */
 	if (nand->ecc_config.spareAreaOffset < ext_props->pageSize) {
 		dev_err(nand->dev,
 			"spare offset %u below page size %u\n",
@@ -1108,16 +1209,24 @@ static int al_nand_attach_chip(struct nand_chip *chip)
 	}
 	nand->ecc_offset =
 		nand->ecc_config.spareAreaOffset - ext_props->pageSize;
-	if (nand->ecc_offset >= mtd->oobsize) {
-		dev_err(nand->dev, "ecc offset %u outside %u byte OOB\n",
-			nand->ecc_offset, mtd->oobsize);
-		return -EINVAL;
-	}
-	nand->ecc_bytes = mtd->oobsize - nand->ecc_offset;
 
 	req = nanddev_get_ecc_requirements(&chip->base);
 
 	if (ext_props->eccIsEnabled) {
+		unsigned int steps = mtd->writesize / nand->cw_size;
+
+		/* The engine's parity count: per-codeword spare bytes (BCH: t x 15
+		 * bits, rounded to 4 bytes) x codewords - the same number the HAL's
+		 * own sequence generators send. Not oobsize - ecc_offset (#275). */
+		nand->ecc_bytes =
+			steps * al_nand_cw_spare_cnt_get(&nand->nand_obj);
+		if (nand->ecc_offset + nand->ecc_bytes > mtd->oobsize) {
+			dev_err(nand->dev,
+				"ecc [%u, +%u) outside %u byte OOB\n",
+				nand->ecc_offset, nand->ecc_bytes, mtd->oobsize);
+			return -EINVAL;
+		}
+
 		chip->ecc.engine_type = NAND_ECC_ENGINE_TYPE_ON_HOST;
 		chip->ecc.algo =
 			nand->ecc_config.algorithm == AL_NAND_ECC_ALGORITHM_BCH ?
@@ -1131,32 +1240,20 @@ static int al_nand_attach_chip(struct nand_chip *chip)
 		chip->ecc.write_oob = al_nand_ecc_write_oob;
 		chip->ecc.strength = req->strength;
 		chip->ecc.size = nand->cw_size;
-		chip->ecc.steps = mtd->writesize / nand->cw_size;
+		chip->ecc.steps = steps;
 
-		/*
-		 * ecc.bytes is PER STEP in v7.3; the vendor's
-		 * nand_ecclayout.eccbytes was the TOTAL over the page. Setting
-		 * the total here gave steps(8) * 220 = 1760 > oobsize(224) and
-		 * nand_scan_tail() refused with "Total number of ECC bytes
-		 * exceeded oobsize".
-		 *
-		 * ecc.total is set explicitly as well. The controller lays the
-		 * whole ECC region out itself as one contiguous block at
-		 * ecc_offset rather than per-step, so steps * bytes is not the
-		 * real total and the core must not derive it.
-		 */
+		/* ecc.bytes is PER STEP in v7.3 (the vendor's eccbytes was the
+		 * page total). Parity for codeword i sits in slot
+		 * [ecc_offset + i * bytes, +bytes), so steps * bytes == total. */
+		chip->ecc.bytes = nand->ecc_bytes / steps;
 		chip->ecc.total = nand->ecc_bytes;
-		chip->ecc.bytes = nand->ecc_bytes / chip->ecc.steps;
 		mtd_set_ooblayout(mtd, &al_nand_ooblayout_ops);
-	} else {
-		chip->ecc.engine_type = NAND_ECC_ENGINE_TYPE_NONE;
-	}
 
-	ret = al_nand_dev_config(&nand->nand_obj, &nand->dev_props,
-				 &nand->ecc_config);
-	if (ret) {
-		dev_err(nand->dev, "dev_config failed\n");
-		return -EIO;
+		dev_info(nand->dev, "ecc: %u x %u parity bytes at oob %u\n",
+			 steps, chip->ecc.bytes, nand->ecc_offset);
+	} else {
+		nand->ecc_bytes = 0;
+		chip->ecc.engine_type = NAND_ECC_ENGINE_TYPE_NONE;
 	}
 
 	return 0;
@@ -1211,6 +1308,7 @@ static int al_nand_probe(struct platform_device *pdev)
 	/* Floor until attach_chip() reads the chip's ONFI tPROG/tBERS; the
 	 * pre-scan RESET below already needs a ready bound. */
 	nand->rdy_poll_ms = AL_NAND_RDY_POLL_FLOOR_MS;
+	nand->twc_ps = AL_NAND_TWC_MODE0_PS;
 	platform_set_drvdata(pdev, nand);
 
 	nand_base = devm_platform_ioremap_resource(pdev, 0);

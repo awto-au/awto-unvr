@@ -2089,6 +2089,14 @@ static int _al_nand_get_cw_spare_cnt(
 	}
 }
 
+int al_nand_cw_spare_cnt_get(
+	struct al_nand_ctrl_obj	*obj)
+{
+	al_assert(obj);
+
+	return _al_nand_get_cw_spare_cnt(obj);
+}
+
 /******************************************************************************/
 /******************************************************************************/
 uint32_t al_nand_int_status_get(

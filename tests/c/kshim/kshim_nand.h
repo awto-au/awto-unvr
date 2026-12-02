@@ -22,6 +22,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+typedef int64_t s64;
 typedef unsigned int gfp_t;
 typedef unsigned int irqreturn_t;
 
@@ -78,6 +79,9 @@ extern unsigned long long k_now_us;
 #define time_before(a, b) time_after(b, a)
 void udelay(unsigned long us);
 void cond_resched(void);
+typedef s64 ktime_t; /* ns */
+#define ktime_get() ((ktime_t)(k_now_us * 1000))
+#define ktime_us_delta(a, b) ((s64)(((a) - (b)) / 1000))
 
 /* ---- locks: a held flag is enough, the harness is single threaded ---- */
 typedef struct { int held; } spinlock_t;
@@ -193,12 +197,17 @@ struct nand_interface_config {
 	enum nand_interface_type type;
 	struct { unsigned int mode; } timings;
 };
-struct nand_sdr_timings { int dummy; };
+struct nand_sdr_timings { u32 tWC_min; /* ps */ };
 static inline bool nand_interface_is_sdr(const struct nand_interface_config *c) { return c->type == NAND_SDR_IFACE; }
+/* tWC_min per ONFI SDR mode 0..5, drivers/mtd/nand/raw/nand_timings.c */
 static inline const struct nand_sdr_timings *nand_get_sdr_timings(const struct nand_interface_config *c)
 {
-	static const struct nand_sdr_timings t;
-	return c->type == NAND_SDR_IFACE ? &t : ERR_PTR(-EINVAL);
+	static const struct nand_sdr_timings t[6] = {
+		{ 100000 }, { 45000 }, { 35000 }, { 30000 }, { 25000 }, { 20000 },
+	};
+	if (c->type != NAND_SDR_IFACE || c->timings.mode >= 6)
+		return ERR_PTR(-EINVAL);
+	return &t[c->timings.mode];
 }
 
 struct onfi_params {
