@@ -286,6 +286,22 @@ def iperf_client_argv(
     ]  # fmt: skip
 
 
+def judge_throughput(mbps: float, link_mbps: float | None) -> tuple[bool, str]:
+    """Pure. A reading above the slowest link on the path did not travel the
+    port under test: invalid, never a pass (#315)."""
+    if link_mbps and mbps > link_mbps:
+        return False, (
+            f"INVALID: {mbps:.0f} Mbit/s exceeds the {link_mbps:.0f} Mb/s link - "
+            f"traffic did not use the port under test"
+        )
+    return True, f"{mbps:.0f} Mbit/s"
+
+
+def _speed_mbps(text: str) -> float | None:
+    text = text.strip()
+    return float(text) if text.isdigit() and int(text) > 0 else None
+
+
 def _box_iface_by_mac(host: str, password: str, mac: str, fallback: str) -> str:
     """Interface name on the box that owns `mac`; names shift, MACs do not."""
     _rc, out = run_remote(
@@ -400,18 +416,28 @@ def bench_eth_pair(
 
     tx_mbps = to_mbps(tx.group(1), tx.group(2))
     rx_mbps = to_mbps(rx.group(1), rx.group(2))
-    report.add(
-        f"eth {label} host->box",
-        True,
-        f"{tx.group(1)} {tx.group(2)}/sec",
-        metric=tx_mbps,
+    _rc, box_speed = run_remote(
+        host, password, f"cat /sys/class/net/{pair['box_iface']}/speed"
     )
-    report.add(
-        f"eth {label} box->host",
-        True,
-        f"{rx.group(1)} {rx.group(2)}/sec",
-        metric=rx_mbps,
-    )
+    try:
+        dev_speed = _speed_mbps(
+            Path(f"/sys/class/net/{pair['dev_iface']}/speed").read_text()
+        )
+    except OSError:
+        dev_speed = None
+    speeds = [v for v in (_speed_mbps(box_speed), dev_speed) if v]
+    link = min(speeds) if speeds else None
+    for direction, mbps, grp in (
+        ("host->box", tx_mbps, tx),
+        ("box->host", rx_mbps, rx),
+    ):
+        ok, why = judge_throughput(mbps, link)
+        report.add(
+            f"eth {label} {direction}",
+            ok,
+            f"{grp.group(1)} {grp.group(2)}/sec" if ok else why,
+            metric=mbps,
+        )
 
 
 def discover_usb_eth_pairs(host: str, password: str, report: Report) -> list[dict]:

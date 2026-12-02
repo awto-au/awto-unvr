@@ -678,6 +678,20 @@ def test_iperf_client_uses_bind_dev_not_percent_scope():
     assert "--bidir" in argv and not any("%" in a for a in argv)
 
 
+def test_throughput_above_link_speed_fails_with_reason():
+    m = _mod()
+    ok, why = m.judge_throughput(864.0, 100.0)
+    assert not ok and "INVALID" in why and "100 Mb/s" in why
+    assert m.judge_throughput(94.0, 100.0)[0]
+    assert m.judge_throughput(9380.0, 10000.0)[0]
+
+
+def test_throughput_unknown_link_speed_is_not_judged():
+    m = _mod()
+    assert m.judge_throughput(864.0, None)[0]
+    assert m._speed_mbps("-1\n") is None and m._speed_mbps("1000\n") == 1000.0
+
+
 def test_eth_pairs_identify_box_port_by_mac():
     m = _mod()
     macs = {p["box_mac"] for p in m.ETH_PAIRS}
