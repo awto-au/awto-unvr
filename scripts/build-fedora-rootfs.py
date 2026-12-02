@@ -135,6 +135,9 @@ GETTYEOF
 # compiled-in default (#97 - want serial BREAK+key recoverable without a
 # physical power-cycle). Higher-sorting drop-in wins. ---
 echo 'kernel.sysrq = 1' > /etc/sysctl.d/99-awto-sysrq.conf
+# --- SP805 runtime watchdog (#60): hung kernel -> SoC reset, no power cycle. 17 s = sp805_wdt default ---
+mkdir -p /etc/systemd/system.conf.d
+printf '[Manager]\nRuntimeWatchdogSec=17s\n' > /etc/systemd/system.conf.d/90-awto-watchdog.conf
 # --- reset button: systemd-logind's own default HandleRebootKey= treats the
 # gpio-keys KEY_RESTART event (pin 38, and at least one of the undocumented
 # SW1/SW2 test switches wired to the same net) as a real reboot trigger with
