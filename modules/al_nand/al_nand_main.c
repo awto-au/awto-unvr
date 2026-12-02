@@ -15,8 +15,11 @@
  */
 
 #include <linux/clk.h>
+#include <linux/atomic.h>
 #include <linux/completion.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/fs.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/ktime.h>
@@ -27,9 +30,12 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/seq_file.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/string.h>
+#include <linux/uaccess.h>
 
 #include "al_hal_nand.h"
 
@@ -165,6 +171,13 @@ struct al_nand_data {
 	 * it finish. While set, the command FIFO may hold an entry that retires
 	 * only when the DEVICE is ready - see al_nand_wait_cmd_fifo_empty(). */
 	bool array_busy;
+
+	/* Fault injection, debugfs (#292). See al_nand_inject_timeout(). */
+	atomic_t inject_irq_timeout;
+	bool inject_any;
+	bool in_reread;
+	u32 inject_fired;
+	struct dentry *debugfs;
 
 	u8 oob[AL_NAND_MAX_OOB_SIZE];
 };
@@ -528,6 +541,30 @@ static int al_nand_dev_ready(struct nand_chip *chip)
 }
 
 /*
+ * debugfs inject_irq_timeout: consume one count if the scope matches (the
+ * erased-page re-read, or any read with inject_on=any). The caller has already
+ * drained the transfer, so the data FIFO holds no leftovers for the next read.
+ */
+static bool al_nand_inject_timeout(struct al_nand_data *nand, int len)
+{
+	int left;
+
+	if (!nand->inject_any && !nand->in_reread)
+		return false;
+
+	left = atomic_dec_if_positive(&nand->inject_irq_timeout);
+	if (left < 0)
+		return false;
+
+	nand->inject_fired++;
+	dev_warn(nand->dev,
+		 "inject: %d-byte read reported as irq timeout (%s, %d left)\n",
+		 len, nand->in_reread ? "erased-page re-read" : "any", left);
+
+	return true;
+}
+
+/*
  * Fetch len bytes (a multiple of 4) from the data FIFO. On failure the error is
  * latched and the rest of buf is poisoned, never left holding whatever the
  * caller had there.
@@ -535,6 +572,8 @@ static int al_nand_dev_ready(struct nand_chip *chip)
 static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 {
 	u32 cw_size = nand->cw_size;
+	u8 *start = buf;
+	int total = len;
 	u32 cw_count;
 	int ret;
 
@@ -578,6 +617,13 @@ static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 			min(cw_size, 8U), buf);
 		buf += cw_size;
 		len -= cw_size;
+	}
+
+	if (al_nand_inject_timeout(nand, total)) {
+		buf = start;
+		len = total;
+		ret = -ETIMEDOUT;
+		goto fail;
 	}
 
 	return 0;
@@ -758,10 +804,12 @@ static int al_nand_erased_or_bad(struct nand_chip *chip, u8 *buf, int page)
 	/* Raw re-read: the ECC path already rewrote buf and dropped the parity.
 	 * A failed read_buf() leaves 0xff in buf/oob_poi and only latches the
 	 * error, which would pass the check below as a blank page. */
+	nand->in_reread = true;
 	ret = nand_read_page_op(chip, page, 0, buf, mtd->writesize);
 	if (!ret)
 		ret = nand_read_oob_op(chip, page, 0, chip->oob_poi,
 				       mtd->oobsize);
+	nand->in_reread = false;
 	ret = al_nand_err_report(nand, ret);
 	if (ret)
 		return ret;
@@ -1265,6 +1313,69 @@ static const struct nand_controller_ops al_nand_controller_ops = {
 };
 
 /******************************************************************************/
+/********************************* debugfs ************************************/
+/******************************************************************************/
+
+/* inject_on: "reread" (default) or "any". */
+static int al_nand_inject_on_set(struct al_nand_data *nand, const char *s)
+{
+	if (sysfs_streq(s, "reread"))
+		nand->inject_any = false;
+	else if (sysfs_streq(s, "any"))
+		nand->inject_any = true;
+	else
+		return -EINVAL;
+
+	return 0;
+}
+
+static ssize_t al_nand_inject_on_read(struct file *f, char __user *ubuf,
+				      size_t len, loff_t *pos)
+{
+	struct al_nand_data *nand = f->private_data;
+	const char *s = nand->inject_any ? "any\n" : "reread\n";
+
+	return simple_read_from_buffer(ubuf, len, pos, s, strlen(s));
+}
+
+static ssize_t al_nand_inject_on_write(struct file *f, const char __user *ubuf,
+				       size_t len, loff_t *pos)
+{
+	struct al_nand_data *nand = f->private_data;
+	char s[16] = { 0 };
+	int ret;
+
+	if (len >= sizeof(s))
+		return -EINVAL;
+	if (copy_from_user(s, ubuf, len))
+		return -EFAULT;
+
+	ret = al_nand_inject_on_set(nand, s);
+
+	return ret ? ret : len;
+}
+
+static const struct file_operations al_nand_inject_on_fops = {
+	.open = simple_open,
+	.read = al_nand_inject_on_read,
+	.write = al_nand_inject_on_write,
+	.llseek = default_llseek,
+};
+
+/* /sys/kernel/debug/al_nand/. Failure is not fatal: debugfs is diagnostics. */
+static void al_nand_debugfs_init(struct al_nand_data *nand)
+{
+	struct dentry *d = debugfs_create_dir("al_nand", NULL);
+
+	nand->debugfs = d;
+	debugfs_create_atomic_t("inject_irq_timeout", 0600, d,
+				&nand->inject_irq_timeout);
+	debugfs_create_file("inject_on", 0600, d, nand,
+			    &al_nand_inject_on_fops);
+	debugfs_create_u32("inject_fired", 0400, d, &nand->inject_fired);
+}
+
+/******************************************************************************/
 /********************************** probe *************************************/
 /******************************************************************************/
 
@@ -1505,6 +1616,8 @@ static int al_nand_probe(struct platform_device *pdev)
 	dev_info(dev, "Annapurna Labs NAND: %llu MiB, page %u, oob %u, erase %u\n",
 		 mtd->size >> 20, mtd->writesize, mtd->oobsize, mtd->erasesize);
 
+	al_nand_debugfs_init(nand);
+
 	return 0;
 
 err_cleanup:
@@ -1521,6 +1634,7 @@ static void al_nand_remove(struct platform_device *pdev)
 {
 	struct al_nand_data *nand = platform_get_drvdata(pdev);
 
+	debugfs_remove_recursive(nand->debugfs);
 	WARN_ON(mtd_device_unregister(nand_to_mtd(&nand->chip)));
 	nand_cleanup(&nand->chip);
 	al_nand_terminate(&nand->nand_obj);

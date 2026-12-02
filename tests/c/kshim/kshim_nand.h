@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -93,6 +94,59 @@ int k_spin_held(spinlock_t *l);
 #define spin_unlock_irqrestore(l, f) do { (void)(f); k_spin_unlock(l); } while (0)
 #define spin_lock(l) k_spin_lock(l)
 #define spin_unlock(l) k_spin_unlock(l)
+
+/* ---- atomic: single threaded ---- */
+typedef struct { int counter; } atomic_t;
+static inline int atomic_read(const atomic_t *a) { return a->counter; }
+static inline void atomic_set(atomic_t *a, int v) { a->counter = v; }
+static inline int atomic_dec_if_positive(atomic_t *a)
+{
+	int n = a->counter - 1;
+
+	if (n >= 0)
+		a->counter = n;
+	return n;
+}
+
+/* ---- fs / debugfs: the harness records each entry (al_nand_host.c) ---- */
+#define __user
+typedef unsigned short umode_t;
+struct inode;
+struct dentry;
+struct file { void *private_data; };
+struct file_operations {
+	int (*open)(struct inode *i, struct file *f);
+	ssize_t (*read)(struct file *f, char *buf, size_t len, loff_t *pos);
+	ssize_t (*write)(struct file *f, const char *buf, size_t len, loff_t *pos);
+	loff_t (*llseek)(struct file *f, loff_t off, int whence);
+};
+int simple_open(struct inode *i, struct file *f);
+loff_t default_llseek(struct file *f, loff_t off, int whence);
+ssize_t simple_read_from_buffer(void *to, size_t count, loff_t *ppos,
+				const void *from, size_t available);
+static inline unsigned long copy_from_user(void *to, const void *from, unsigned long n)
+{
+	memcpy(to, from, n);
+	return 0;
+}
+/* lib/string.c sysfs_streq(): equal, ignoring one trailing newline on either */
+static inline bool sysfs_streq(const char *a, const char *b)
+{
+	while (*a && *a == *b)
+		a++, b++;
+	if (*a == *b)
+		return true;
+	if (*a == '\n' && a[1] == '\0' && *b == '\0')
+		return true;
+	return *b == '\n' && b[1] == '\0' && *a == '\0';
+}
+struct dentry *debugfs_create_dir(const char *name, struct dentry *parent);
+struct dentry *debugfs_create_file(const char *name, umode_t mode, struct dentry *parent,
+				   void *data, const struct file_operations *fops);
+void debugfs_create_atomic_t(const char *name, umode_t mode, struct dentry *parent,
+			     atomic_t *v);
+void debugfs_create_u32(const char *name, umode_t mode, struct dentry *parent, u32 *v);
+void debugfs_remove_recursive(struct dentry *d);
 
 /* ---- completion ---- */
 struct completion { int done; };
