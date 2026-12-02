@@ -5,8 +5,9 @@
 
   ./dev.py led-demo
 
-- Each hddN fault LED on alone for HOLD_S, then sfp_1g, then the logo: white off, blue on its
-  disk-activity trigger while a direct read runs, then everything restored.
+- Each hddN fault LED on alone for HOLD_S, then each hddN activity LED (trigger none, on), then
+  sfp_1g, then the logo: white off, blue on its disk-activity trigger while a direct read runs,
+  then everything restored.
 """
 
 from __future__ import annotations
@@ -30,8 +31,18 @@ def show(msg: str) -> None:
     print(msg, flush=True)
 
 
+def trigger_of(led: str) -> str:
+    """The active trigger: the bracketed word in sysfs `trigger`."""
+    text = (LEDS / led / "trigger").read_text()
+    return text.split("[", 1)[1].split("]", 1)[0] if "[" in text else "none"
+
+
 def box_main() -> int:
     saved = {"ulogo_white": (LEDS / "ulogo_white" / "brightness").read_text().strip()}
+    activity = {f"hdd{n}::disk-activity": "none" for n in range(1, 5)}
+    for led in activity:
+        if (LEDS / led).exists():
+            activity[led] = trigger_of(led)
     try:
         for n in range(1, 5):
             led = f"hdd{n}:amber:fault"
@@ -39,6 +50,16 @@ def box_main() -> int:
             put(led, "brightness", "1")
             time.sleep(HOLD_S)
             put(led, "brightness", "0")
+        for n, led in enumerate(activity, 1):
+            if not (LEDS / led).exists():
+                show(f"{led}: MISSING (bay {n}) - bay-leds node not bound?")
+                continue
+            show(f"{led}: ON (bay {n}, trigger was {activity[led]})")
+            put(led, "trigger", "none")
+            put(led, "brightness", "1")
+            time.sleep(HOLD_S)
+            put(led, "brightness", "0")
+            put(led, "trigger", activity[led])
         show("sfp_1g: ON")
         put("sfp_1g", "brightness", "1")
         time.sleep(HOLD_S)
@@ -52,6 +73,9 @@ def box_main() -> int:
         time.sleep(HOLD_S)
     finally:
         put("ulogo_white", "brightness", saved.get("ulogo_white", "1"))
+        for led, trig in activity.items():
+            if (LEDS / led).exists():
+                put(led, "trigger", trig)
         show("restored")
     return 0
 
@@ -74,7 +98,7 @@ def main() -> int:
         ["ssh", host, "python3 /root/led-demo.py --local"],
         capture_output=True,
         text=True,
-        timeout=60,  # 6 x HOLD_S + a ~3 s read; expiry = box or ssh hung
+        timeout=45,  # 10 x HOLD_S + ~3 s read + ~2 s ssh = 35 s, x1.25; expiry = box or ssh hung
     )
     log(f"led-demo rc={r.returncode}\n{(r.stdout + r.stderr).rstrip()}")
     return r.returncode

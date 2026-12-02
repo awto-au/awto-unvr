@@ -29,8 +29,8 @@ sata@8,0 { reg = <0x4000 ...>; port0-target-supply = <&reg_hdd_bay3>; port2-targ
 sata@9,0 { reg = <0x4800 ...>; port0-target-supply = <&reg_hdd_bay2>; port2-target-supply = <&reg_hdd_bay1>; }
 ```
 
-Port-to-bay mapping is carried over unchanged from the existing `sata-leds`
-node (`dts/alpine-v2-ubnt-unvr-ea16.dts`), not re-derived here.
+Port-to-bay mapping matches the `bay-leds` node (`dts/alpine-v2-ubnt-unvr-ea16.dts`):
+stock pairs each port with its bay's fault LED (`live.dts:1666-1707`).
 
 ## Status
 

@@ -88,7 +88,7 @@ No userspace daemon (ours or vendor's `infctld`) is involved.
 
 **SGPO** (base 48 → external 74VHC595 `UB20`): lines 16–23 (global 64–71) = SATA
 activity/presence LEDs, 8 ports (host0/host1 × 0–3); ea16 maps the 4 populated
-(sgpo 16/18/20/22).
+(sgpo 16/18/20/22) as `hdd1..4::disk-activity` (bays 1-4 = sgpo 22/20/16/18, #329).
 
 **PCA9575 expanders (I2C `i2c-pld` @fd880000):**
 | Chip | Base | Function |

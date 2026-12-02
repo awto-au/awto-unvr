@@ -43,7 +43,7 @@ the items below in.
 | **C3** | eth2 SFP mgmt bus + retimer | `port2 i2c-id=2` (SFP DOM/EEPROM bus); `retimer{br410,i2c 1:0x56,ch B,disabled}` (`live.dts:1573-1604`) | `sfp` node on the cage i2c + `sfp=<&sfp>` on the 10G port — only if going mainline phylink |
 | **C4** | **SFP+ 1G-link LED** (`sfp_1g`) | PCA9575@0x20 pin2 = global gpio **498**, via al_eth `gpio_spd_1g` (`board.c:787`) — only a *comment* in our DTS | `gpio-leds` child `led-sfp-1g { gpios=<&i2c_gpio0 2 ...> }` |
 | **C5** | **PCA9575@0x20 init + straps** | `lines-initial-states=0xd688`, `-vals=0x123`, `baseidx=0x1f0` (`board.c:548`); pins 12/14/15 (gpio 508/510/511)=strap/status/present inputs | initial-states/vals or explicit `gpio-hog`s |
-| **C6** | `al-sata-sw-leds` incomplete | stock `led@0..7` (both AHCI ctrls, 8 ports) each with `fault-led=<0x1ec..0x1ef>` (`live.dts:1666`); ours has `led@0..3`, no fault-led | add `led@4..7` + `fault-led` phandle (or document 4-bay subset) |
+| **C6** | ~~`al-sata-sw-leds`~~ — done (#329) | stock `sata_sw_leds` `led@0..7`: SGPO 16-23 = AHCI 00:08.0 p0-3 / 00:09.0 p0-3, driven by its AHCI EM-message hack (`live.dts:1666`) | `bay-leds` gpio-leds on SGPO 22/20/16/18 = bays 1-4, triggers `ahci-<pci>-p<port>` from `modules/ata_ledtrig`; ports 1/3 have no bay on the 4-bay board |
 | **C7** | `25g` SFP-speed LED | gpio0.0 labelled `25g` (al_eth `gpio_spd_25g`, `board.c:812`), off on 10G | minor — gpio-led or leave |
 
 ## Mechanism / identity (the "master key", not DT hardware)
@@ -72,7 +72,7 @@ the items below in.
 1. **C1** SGPO blink/group config — functional (SATA LEDs).
 2. **C5** PCA9575@0x20 initial states + strap inputs.
 3. **C4** `sfp_1g` LED node.
-4. **C6** complete `sata-leds` (8 + fault-led) or document 4-bay subset.
+4. ~~**C6**~~ bay activity LEDs — done (#329).
 5. **S2** fix the UART2 "Bluetooth" mislabel; if BT populated, `bluetooth` node on
    ttyS1/ttyS3 — **needs hardware probe**.
 6. **C3** SFP DOM i2c / `sfp` node — only if migrating 10G to phylink.
