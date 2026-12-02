@@ -104,7 +104,7 @@ static struct al_serdes_adv_rx_params optic_rx_params = {
 void al_eth_serdes_static_tx_params_set(struct al_eth_lm_context *lm_context)
 {
 	struct al_serdes_adv_tx_params p;
-	const struct al_serdes_adv_tx_params *use;
+	struct al_serdes_adv_tx_params *use;
 
 	spin_lock(&lm_context->lock);
 	if (lm_context->tx_param_dirty == 0) {
@@ -138,7 +138,7 @@ void al_eth_serdes_static_tx_params_set(struct al_eth_lm_context *lm_context)
 void al_eth_serdes_static_rx_params_set(struct al_eth_lm_context *lm_context)
 {
 	struct al_serdes_adv_rx_params p;
-	const struct al_serdes_adv_rx_params *use;
+	struct al_serdes_adv_rx_params *use;
 
 	spin_lock(&lm_context->lock);
 	if (lm_context->rx_param_dirty == 0) {
