@@ -323,6 +323,13 @@
 		sgpo: sgpo@fd8b4000 {
 			compatible = "annapurna-labs,alpine-sgpo";
 			reg = <0x00 0xfd8b4000 0x00 0x5000>;
+			clocks = <&sbclk>;
+			/* Stock sgpo_init (docs/hw-reference/20260816-104601/live.dts:1208-1255) */
+			awto,group-mode = <1>;		/* two groups of 16 bits */
+			awto,sata-mode = <3>;		/* active + presence */
+			awto,clk-setup-ns = <64>;
+			awto,update-freq-khz = <1>;
+			awto,clk-freq-khz = <1000>;
 			gpio-controller;
 			#gpio-cells = <2>;
 		};
