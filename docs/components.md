@@ -32,7 +32,7 @@ board `alpine_v2_ubnt one nas v5.0`, BOM `113-2832-29`, CM = **MSI**, UL `E24877
 | U8 | Macronix **MX25U25635FM2I-10G** (SOP-16) | SPI-NOR 32 MiB, 1.8 V | 225318 · near TI-logic cluster | confirmed | boot-critical — SPL+U-Boot+env+identity+recovery. Live JEDEC `C2 25 39` |
 | U12 | Micron **MT29F8G08ABBCAH4** — `8RFY / 9WC12 / NQ299` + Micron (BGA) | NAND 1 GiB SLC, 1.8 V | 230038/230232 · by I2C mux U40 | confirmed | boot medium (kernel+rootfs); actively ECC-correcting under 1.3.35 |
 | U21 | Winbond **W25X05CL** — `Winbond / 25X05CLN16 / 2000` (SOIC-8) | SPI flash 512 Kbit | 230732 · SATA/USB corner | confirmed | ASM1042A (U20) config/FW store — commodity |
-| — | eMMC (none on ea16) | eMMC boot (other SKUs) | none of the 132 photos | not present | no package, USB-eMMC bridge or empty BGA footprint seen (sweep 2026-12-02, #392); the earlier `KLM4G1FE3B-B001` part number had no source |
+| — | eMMC (none on ea16) | eMMC boot (other SKUs) | none of the 132 photos | not present | no package, USB-eMMC bridge or empty BGA footprint seen (sweep 2026-12-02, #392) |
 
 ## Networking
 

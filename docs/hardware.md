@@ -131,8 +131,7 @@ single-gate logic near U122); **there is no PCA9675** — UB1 and U10 both read
 - **Shift reg = Toshiba TC74VHC595** (≡ SN74HC595 functionally).
 
 **No reshoot needed for the eMMC:** all 132 photos viewed 2026-12-02, none shows an
-eMMC or USB-eMMC bridge (#392). The earlier part number `KLM4G1FE3B` had no source and
-was removed. **U1** (QFN-32 beside OSC1 and TP184-TP187) is still unread.
+eMMC or USB-eMMC bridge (#392). **U1** (QFN-32 beside OSC1 and TP184-TP187) is still unread.
 
 ## Sensors and misc
 
