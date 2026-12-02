@@ -86,6 +86,7 @@ Full verified list with file:line: issue #381 comment of 2026-11-24.
 | awto-uboot 2026.x chained from NAND; boot profiles from SSD without a console | differs | #216, docs/boot-select.md |
 | RTC works at 400 kHz I2C (no ABORT wedge) | n/a (4.19 has no abort code) | #86 |
 | Reboot via SP805 restart handler | differs | #51 |
+| SP805 runtime watchdog armed by systemd (`RuntimeWatchdogSec=17s`): a hung kernel resets itself | NM | #60, 2026-12-02: unfed watchdog reset the SoC 18 s after arming, box back on ssh 42 s later; no spurious reset when fed |
 
 ## Pending (agent campaign, results added here when measured)
 - 10G receive costs 2-2.6 of 4 cores at ~1.2 GB/s with ~100k interrupts/s (interrupt moderation off, MTU 1500); with SATA + USB running together 10G receive falls 1218 -> 884 MB/s (2026-11-28 baselines, bench-history/overhead-*.json).
