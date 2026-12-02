@@ -69,7 +69,7 @@ Tracking: #208 (driver), #268 (exec_op / references), #166 (recovery), #30 (layo
 
 | interface | rated max | board allows | running | gap reason |
 |---|---|---|---|---|
-| NAND bus timing | ONFI mode 4 (modes 0-4, tRC/tWC 30 ns at 1.8 V) | not tested | **mode 1** (`AL_NAND_MAX_ONFI_TIMING_MODE`, `al_nand_main.c:38`) | none recorded; vendor value. DT `max-onfi-timing-mode = <1>` (`dts/alpine-v2-ubnt-unvr-ea16.dts:795`) is **never read** |
+| NAND bus timing | ONFI **mode 3** at 1.8 V (datasheet Table 15 note 3: modes 4-5 are 3.3 V only; Table 30 note 1: 1.8 V AC meets mode 3, tWC/tRC 30 ns). Parameter page still reports 0x1f (modes 0-4) | not tested | **mode 1**: DT `max-onfi-timing-mode = <1>`, read by the driver since #275; `al_nand.max_timing_mode=N` overrides for testing; `/sys/kernel/debug/al_nand/timing` shows the active mode | not yet measured at 2-3 (#275) |
 | Read throughput | not established | - | 13.3 MB/s (`dd` 1 MiB of `chike`, 2026-10-10, PIO 32-bit FIFO reads, rsync running) | PIO loop; DMA path (`al_nand_data_buff_read_dma`) not imported |
 | Program/erase | tPROG 600 us / tBERS 10 ms | - | chip-timed | n/a |
 

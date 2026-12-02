@@ -69,6 +69,8 @@ void k_log(const char *lvl, const char *fmt, ...)
 #define MODULE_LICENSE(x)
 #define MODULE_DEVICE_TABLE(a, b)
 #define module_platform_driver(d)
+#define module_param(name, type, perm)
+#define MODULE_PARM_DESC(name, desc)
 
 /* ---- time: one virtual microsecond clock, advanced by the waits ---- */
 extern unsigned long long k_now_us;
@@ -148,6 +150,19 @@ void debugfs_create_atomic_t(const char *name, umode_t mode, struct dentry *pare
 void debugfs_create_u32(const char *name, umode_t mode, struct dentry *parent, u32 *v);
 void debugfs_remove_recursive(struct dentry *d);
 
+/* ---- seq_file: show() output lands in buf ---- */
+struct seq_file { char buf[512]; size_t len; void *private; };
+static inline void seq_printf(struct seq_file *s, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	s->len += vsnprintf(s->buf + s->len, sizeof(s->buf) - s->len, fmt, ap);
+	va_end(ap);
+}
+#define DEFINE_SHOW_ATTRIBUTE(name) \
+	static const struct file_operations name##_fops = { .open = simple_open }
+
 /* ---- completion ---- */
 struct completion { int done; };
 #define init_completion(c) ((c)->done = 0)
@@ -168,6 +183,7 @@ struct platform_device { struct device dev; void *drvdata; };
 struct clk { unsigned long rate; };
 struct resource { int dummy; };
 struct of_device_id { const char *compatible; };
+int of_property_read_u32(const struct device_node *np, const char *name, u32 *out);
 struct platform_driver {
 	struct { const char *name; const struct of_device_id *of_match_table; } driver;
 	int (*probe)(struct platform_device *);

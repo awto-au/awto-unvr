@@ -133,6 +133,7 @@ static struct device_node fake_np;
 static struct clk fake_clk = { .rate = 500000000 };
 static int k_clk_err;
 static int k_irq_ret = 5;
+static int k_dt_max_mode = 1; /* the board DT's max-onfi-timing-mode; -1 = absent */
 
 static void data_out(unsigned int bytes)
 {
@@ -375,6 +376,13 @@ void iounmap(void __iomem *a) { }
 struct device_node *of_find_compatible_node(struct device_node *from, const char *type, const char *compat) { return &fake_np; }
 void __iomem *of_iomap(struct device_node *np, int index) { return ctl.pbs; }
 void of_node_put(struct device_node *np) { }
+int of_property_read_u32(const struct device_node *np, const char *name, u32 *out)
+{
+	if (strcmp(name, "max-onfi-timing-mode") || k_dt_max_mode < 0)
+		return -EINVAL;
+	*out = k_dt_max_mode;
+	return 0;
+}
 struct clk *devm_clk_get(struct device *dev, const char *id) { return k_clk_err ? ERR_PTR(k_clk_err) : &fake_clk; }
 unsigned long clk_get_rate(struct clk *clk) { return clk->rate; }
 int platform_get_irq(struct platform_device *p, unsigned int i) { return k_irq_ret; }
@@ -711,7 +719,8 @@ int nand_check_erased_ecc_chunk(void *data, int datalen, void *ecc, int ecclen,
 static int fls_(unsigned int v) { return v ? 32 - __builtin_clz(v) : 0; }
 
 /* ------------------------------------------------------- the scan ---- */
-static struct onfi_params fake_onfi = { .tPROG = 600, .tBERS = 10000, .sdr_timing_modes = 0x3 };
+/* sdr_timing_modes 0x1f: modes 0-4, as the MT29F8G08 reports */
+static struct onfi_params fake_onfi = { .tPROG = 600, .tBERS = 10000, .sdr_timing_modes = 0x1f };
 static struct nand_interface_config iface_cfg;
 static u8 oob_poi_buf[4096 + 224];
 
@@ -1110,12 +1119,63 @@ static int t_setup_interface_check_only(void)
 	      "SDR mode 1 accepted");
 	c.timings.mode = 2;
 	CHECK(ops->setup_interface(chip, NAND_DATA_IFACE_CHECK_ONLY, &c) == -EOPNOTSUPP,
-	      "SDR mode 2 refused (above the compiled ceiling)");
+	      "SDR mode 2 refused (above the DT max-onfi-timing-mode cap)");
 	c.timings.mode = 0;
 	c.type = NAND_NVDDR_IFACE;
 	CHECK(ops->setup_interface(chip, NAND_DATA_IFACE_CHECK_ONLY, &c) == -EOPNOTSUPP,
 	      "NV-DDR refused");
 	CHECK(ctl.ncmd == n, "CHECK_ONLY touched no hardware");
+	return 0;
+}
+
+/* #275: the cap comes from the module parameter, else the DT, else the chip. */
+static void timing_case(int param, int dt, unsigned int want_mode, unsigned int want_cap,
+			const char *want_src, const char *name)
+{
+	struct seq_file sf = { 0 };
+	struct dfs_entry *e;
+	char m[200], line[64];
+	int ret;
+
+	max_timing_mode = param;
+	k_dt_max_mode = dt;
+	ret = do_probe();
+	max_timing_mode = -1;
+	k_dt_max_mode = 1;
+	snprintf(m, sizeof(m), "%s: probe succeeds (%d)", name, ret);
+	CHECK(ret == 0, m);
+	if (ret)
+		return;
+	bind();
+	snprintf(m, sizeof(m), "%s: cap %u from %s (got %u from %s)", name, want_cap, want_src,
+		 nand->max_mode, nand->max_mode_src);
+	CHECK(nand->max_mode == want_cap && !strcmp(nand->max_mode_src, want_src), m);
+	snprintf(m, sizeof(m), "%s: controller and chip feature 0x01 at mode %u (got %u, %u)",
+		 name, want_mode, nand->timing_mode, ctl.features[ONFI_FEATURE_ADDR_TIMING_MODE]);
+	CHECK(nand->timing_mode == want_mode &&
+		      ctl.features[ONFI_FEATURE_ADDR_TIMING_MODE] == want_mode, m);
+	snprintf(m, sizeof(m), "%s: tWC %u ps from the ONFI table (got %u)", name,
+		 al_nand_onfi_twc_ns[want_mode] * 1000, nand->twc_ps);
+	CHECK(nand->twc_ps == al_nand_onfi_twc_ns[want_mode] * 1000u, m);
+
+	e = dfs_find("timing");
+	CHECK(e && e->data == nand, "debugfs timing registered");
+	sf.private = nand;
+	al_nand_timing_show(&sf, NULL);
+	snprintf(line, sizeof(line), "mode %u\ntWC_ps %u\n", want_mode, nand->twc_ps);
+	snprintf(m, sizeof(m), "%s: debugfs timing reads '%.*s'", name, (int)strcspn(sf.buf, "\n"),
+		 sf.buf);
+	CHECK(!strncmp(sf.buf, line, strlen(line)) && strstr(sf.buf, "chip_modes 0x1f"), m);
+}
+
+static int t_timing_mode_cap(void)
+{
+	timing_case(-1, 1, 1, 1, "dt", "DT <1>");
+	timing_case(-1, -1, 4, 5, "none", "no DT property: chip's best");
+	timing_case(3, 1, 3, 3, "max_timing_mode", "param 3 overrides DT <1>");
+	timing_case(9, 1, 4, 5, "max_timing_mode", "param 9 clamped to 5");
+	timing_case(-1, 7, 4, 5, "dt", "DT <7> clamped to 5");
+	timing_case(0, 1, 0, 0, "max_timing_mode", "param 0");
 	return 0;
 }
 
@@ -1361,12 +1421,16 @@ static int t_data_out_bound(void)
 	nand->data_out_pending = true;
 	CHECK(al_nand_cmd_fifo_limit_us(nand) == 64 + 36,
 	      "mode 1 bound: 64 + 1.25 x (512 + 128) x 45 ns = 100 us");
+	nand->twc_ps = al_nand_onfi_twc_ns[4] * 1000;
+	CHECK(al_nand_cmd_fifo_limit_us(nand) == 64 + 20,
+	      "mode 4 bound: 64 + 1.25 x (512 + 128) x 25 ns = 84 us");
 	nand->data_out_pending = false;
 	CHECK(al_nand_cmd_fifo_limit_us(nand) == 64, "no data out: 64 us");
 
 	/* mode 0 at tWC leaves ~100 us to clock out: over the old flat 64 us */
 	data_out_case(0, 100, 1, "mode 0, device at tWC");
 	data_out_case(1, 45, 1, "mode 1, device at tWC");
+	data_out_case(4, 25, 1, "mode 4, device at tWC");
 	/* 3x slower than tWC is a fault: still caught, at the derived bound */
 	data_out_case(1, 135, 0, "mode 1, device at 3 x tWC");
 	return 0;
@@ -1389,6 +1453,7 @@ static const struct {
 	{ "inject_scope", t_inject_scope },
 	{ "inject_debugfs_knobs", t_inject_debugfs_knobs },
 	{ "timing_mode_feature", t_timing_mode_feature },
+	{ "timing_mode_cap", t_timing_mode_cap },
 	{ "setup_interface_check_only", t_setup_interface_check_only },
 	{ "setup_interface_programs_controller", t_setup_interface_programs_controller },
 	{ "write_byte_is_a_data_cycle", t_write_byte_is_a_data_cycle },

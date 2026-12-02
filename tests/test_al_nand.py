@@ -46,6 +46,7 @@ CASES = [
     "inject_scope",
     "inject_debugfs_knobs",
     "timing_mode_feature",
+    "timing_mode_cap",
     "setup_interface_check_only",
     "setup_interface_programs_controller",
     "write_byte_is_a_data_cycle",
