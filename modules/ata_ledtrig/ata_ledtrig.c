@@ -65,7 +65,7 @@ static struct ata_host *ata_ledtrig_host(struct pci_dev *pdev)
 {
 	struct device_driver *drv = pdev->dev.driver;
 
-	if ((pdev->class >> 8) != PCI_CLASS_STORAGE_SATA_AHCI || !drv ||
+	if (pdev->class != PCI_CLASS_STORAGE_SATA_AHCI || !drv ||
 	    strncmp(drv->name, "ahci", 4))
 		return NULL;
 	return pci_get_drvdata(pdev);
