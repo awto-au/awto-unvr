@@ -102,6 +102,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #ifndef __AL_INIT_ETH_LM_H__
 #define __AL_INIT_ETH_LM_H__
 
+#include <linux/spinlock.h>
 #include "al_serdes.h"
 #include "al_hal_eth.h"
 
@@ -121,6 +122,7 @@ enum al_eth_lm_max_speed {
 };
 
 struct al_eth_lm_context {
+	spinlock_t			lock;	/* params, valid + dirty flags (#308) */
 	struct al_hal_eth_adapter	*adapter;
 	struct al_serdes_grp_obj	*serdes_obj;
 	enum al_serdes_lane		lane;

@@ -113,9 +113,11 @@ static void al_eth_pcs_pre_config(struct phylink_pcs *pcs,
 
 	/* Selects the optic TX/RX tables in al_init_eth_lm.c. Dirty flags force
 	 * re-application after a mode set has reset the lane. */
+	spin_lock(&adapter->lm_context.lock);
 	adapter->lm_context.mode = AL_ETH_LM_MODE_10G_OPTIC;
 	adapter->lm_context.tx_param_dirty = 1;
 	adapter->lm_context.rx_param_dirty = 1;
+	spin_unlock(&adapter->lm_context.lock);
 }
 
 static int al_eth_pcs_enable(struct phylink_pcs *pcs)
