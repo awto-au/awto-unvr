@@ -204,3 +204,67 @@ def test_drop_counters_are_exposed_through_ethtool():
         assert f"AL_ETH_ETHTOOL_STAT_TX_ENTRY({name})" in SRC, name
     for name in ("dropped", "refill_fail", "empty_ring"):
         assert f"AL_ETH_ETHTOOL_STAT_RX_ENTRY({name})" in SRC, name
+
+
+# ---- MAC verify reads NOR independent of the DT (#344) ----------------------
+
+
+def test_mac_verify_nor_side_never_reads_the_dt():
+    """NOR is the reference; routing it through a DT-first helper made the
+    reporter compare the DT against itself."""
+    nor = body("al_eth_mac_addr_nor")
+    assert "of_property_read" not in nor
+    assert "al_eth_mac_addr_nor_base(" in nor
+    verify = body("al_eth_mac_verify")
+    assert "al_eth_mac_addr_nor(" in verify
+    assert "al_eth_mac_addr_dt(" in verify
+
+
+def test_mac_verify_reports_ec_dt_and_nor_with_three_way_verdict():
+    hdr = (REPO / "modules/al_eth/al_eth.h").read_text()
+    for field in ("dt[ETH_ALEN]", "have_dt", "dt_match", "ec_match"):
+        assert field in hdr, field
+    for verdict in ('"DT MISMATCH"', '"EC MISMATCH"', '"unknown"'):
+        assert verdict in hdr, verdict
+    devlink = (REPO / "modules/al_eth/al_eth_devlink.c").read_text()
+    assert '"dt_mac"' in devlink
+    assert "al_eth_mac_verdict(" in devlink
+
+
+# ---- SerDes override handshake is locked (#308) -----------------------------
+
+LM_C = (REPO / "modules/al_eth/al_init_eth_lm.c").read_text()
+
+
+def _lm_body(name: str) -> str:
+    m = re.search(rf"^[A-Za-z_][^;\n]*\b{name}\(", LM_C, re.M)
+    assert m, name
+    i = LM_C.index("{", m.end())
+    depth = 0
+    for j in range(i, len(LM_C)):
+        depth += (LM_C[j] == "{") - (LM_C[j] == "}")
+        if depth == 0:
+            return LM_C[m.start() : j + 1]
+    raise AssertionError(name)
+
+
+def test_lm_override_publishes_valid_before_dirty_under_the_lock():
+    b = _lm_body("al_eth_lm_static_parameters_override")
+    assert "spin_lock(&lm_context->lock)" in b
+    for kind in ("tx", "rx"):
+        assert b.index(f"serdes_{kind}_params_valid = AL_TRUE") < b.index(
+            f"{kind}_param_dirty = 1"
+        )
+
+
+def test_lm_readers_take_the_lock_and_write_outside_it():
+    for name in (
+        "al_eth_serdes_static_tx_params_set",
+        "al_eth_serdes_static_rx_params_set",
+    ):
+        b = _lm_body(name)
+        assert "spin_lock(&lm_context->lock)" in b
+        # the SerDes register write happens on a snapshot, after unlock
+        assert b.rindex("spin_unlock") < b.index("_advanced_params_set(lm_context")
+    assert "spin_lock(&lm_context->lock)" in _lm_body("al_eth_lm_static_parameters_get")
+    assert "spin_lock_init(&lm_context->lock)" in _lm_body("al_eth_lm_init")

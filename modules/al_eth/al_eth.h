@@ -618,16 +618,31 @@ struct al_eth_adapter {
 struct al_eth_mac_check {
 	unsigned int	port_id;
 	u8		ec[ETH_ALEN];		/* EC forwarding table */
+	u8		dt[ETH_ALEN];		/* DT local-mac-address */
 	u8		nor[ETH_ALEN];		/* expected, per NOR */
 	u8		nor_base[ETH_ALEN];	/* NOR base, before derivation */
 	const char	*ec_src;
+	const char	*dt_src;
 	const char	*nor_src;
 	int		nor_rc;
 	bool		have_ec;
+	bool		have_dt;
 	bool		have_nor;
 	bool		derived;		/* nor = base + AL_ETH_10G_MAC_OFFSET */
-	bool		match;
+	bool		ec_match;		/* EC == NOR */
+	bool		dt_match;		/* DT == NOR */
+	bool		match;			/* every present source == NOR */
 };
+
+/* Never reports DT-vs-DT: NOR is the reference (#344). */
+static inline const char *al_eth_mac_verdict(const struct al_eth_mac_check *c)
+{
+	if (!c->have_ec || !c->have_nor)
+		return "unknown";
+	if (c->have_dt && !c->dt_match)
+		return c->ec_match ? "DT MISMATCH" : "MISMATCH";
+	return c->ec_match ? "match" : "EC MISMATCH";
+}
 
 /* defined in al_eth_main.c, used by al_eth_sysfs.c */
 struct al_udma *al_eth_udma_get(struct al_eth_adapter *adapter, int tx);

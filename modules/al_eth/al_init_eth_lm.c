@@ -97,91 +97,82 @@ static struct al_serdes_adv_rx_params optic_rx_params = {
 
 
 
+/*
+ * lm_context->lock covers the override params, their valid flags and the
+ * dirty flags (#308). The SerDes write itself runs outside it, on a snapshot.
+ */
 void al_eth_serdes_static_tx_params_set(struct al_eth_lm_context *lm_context)
 {
-	if (lm_context->tx_param_dirty == 0)
+	struct al_serdes_adv_tx_params p;
+	const struct al_serdes_adv_tx_params *use;
+
+	spin_lock(&lm_context->lock);
+	if (lm_context->tx_param_dirty == 0) {
+		spin_unlock(&lm_context->lock);
 		return;
+	}
 
 	if (lm_context->serdes_tx_params_valid) {
-		lm_context->tx_param_dirty = 0;
-
-		lm_context->tx_params_override.override = AL_TRUE;
-
-		if (!(lm_context->serdes_obj->tx_advanced_params_set)) {
-			pr_err("tx_advanced_params_set is not supported for this serdes group\n");
-			return;
-		}
-
-		lm_context->serdes_obj->tx_advanced_params_set(
-					lm_context->serdes_obj,
-					lm_context->lane,
-					&lm_context->tx_params_override);
-
+		p = lm_context->tx_params_override;
+		p.override = AL_TRUE;
+		use = &p;
 	} else if (lm_context->static_values) {
-		lm_context->tx_param_dirty = 0;
-
-		if (!(lm_context->serdes_obj->tx_advanced_params_set)) {
-			pr_err("tx_advanced_params_set is not supported for this serdes group\n");
-			return;
-		}
-
-		if (lm_context->mode == AL_ETH_LM_MODE_10G_DA)
-			lm_context->serdes_obj->tx_advanced_params_set(
-						lm_context->serdes_obj,
-						lm_context->lane,
-						&da_tx_params);
-		else
-			lm_context->serdes_obj->tx_advanced_params_set(
-						lm_context->serdes_obj,
-						lm_context->lane,
-						&optic_tx_params);
+		use = (lm_context->mode == AL_ETH_LM_MODE_10G_DA) ?
+		      &da_tx_params : &optic_tx_params;
+	} else {
+		spin_unlock(&lm_context->lock);
+		return;
 	}
+	lm_context->tx_param_dirty = 0;
+	spin_unlock(&lm_context->lock);
+
+	if (!lm_context->serdes_obj->tx_advanced_params_set) {
+		pr_err("tx_advanced_params_set is not supported for this serdes group\n");
+		return;
+	}
+
+	lm_context->serdes_obj->tx_advanced_params_set(lm_context->serdes_obj,
+						       lm_context->lane, use);
 }
 
 void al_eth_serdes_static_rx_params_set(struct al_eth_lm_context *lm_context)
 {
-	if (lm_context->rx_param_dirty == 0)
+	struct al_serdes_adv_rx_params p;
+	const struct al_serdes_adv_rx_params *use;
+
+	spin_lock(&lm_context->lock);
+	if (lm_context->rx_param_dirty == 0) {
+		spin_unlock(&lm_context->lock);
 		return;
+	}
 
 	if (lm_context->serdes_rx_params_valid) {
-		lm_context->rx_param_dirty = 0;
-
-		lm_context->rx_params_override.override = AL_TRUE;
-
-		if (!(lm_context->serdes_obj->rx_advanced_params_set)) {
-			pr_err("rx_advanced_params_set is not supported for this serdes group\n");
-			return;
-		}
-
-		lm_context->serdes_obj->rx_advanced_params_set(
-					lm_context->serdes_obj,
-					lm_context->lane,
-					&lm_context->rx_params_override);
-
+		p = lm_context->rx_params_override;
+		p.override = AL_TRUE;
+		use = &p;
 	} else if (lm_context->static_values) {
-		lm_context->rx_param_dirty = 0;
-
-		if (!(lm_context->serdes_obj->rx_advanced_params_set)) {
-			pr_err("rx_advanced_params_set is not supported for this serdes group\n");
-			return;
-		}
-
-		if (lm_context->mode == AL_ETH_LM_MODE_10G_DA)
-			lm_context->serdes_obj->rx_advanced_params_set(
-						lm_context->serdes_obj,
-						lm_context->lane,
-						&da_rx_params);
-		else
-			lm_context->serdes_obj->rx_advanced_params_set(
-						lm_context->serdes_obj,
-						lm_context->lane,
-						&optic_rx_params);
+		use = (lm_context->mode == AL_ETH_LM_MODE_10G_DA) ?
+		      &da_rx_params : &optic_rx_params;
+	} else {
+		spin_unlock(&lm_context->lock);
+		return;
 	}
+	lm_context->rx_param_dirty = 0;
+	spin_unlock(&lm_context->lock);
+
+	if (!lm_context->serdes_obj->rx_advanced_params_set) {
+		pr_err("rx_advanced_params_set is not supported for this serdes group\n");
+		return;
+	}
+
+	lm_context->serdes_obj->rx_advanced_params_set(lm_context->serdes_obj,
+						       lm_context->lane, use);
 }
 
 int al_eth_lm_init(struct al_eth_lm_context	*lm_context,
 		   struct al_eth_lm_init_params	*params)
 {
+	spin_lock_init(&lm_context->lock);
 	lm_context->adapter = params->adapter;
 	lm_context->serdes_obj = params->serdes_obj;
 	lm_context->lane = params->lane;
@@ -201,17 +192,19 @@ int al_eth_lm_static_parameters_override(struct al_eth_lm_context	*lm_context,
 					 struct al_serdes_adv_tx_params *tx_params,
 					 struct al_serdes_adv_rx_params *rx_params)
 {
+	spin_lock(&lm_context->lock);
 	if (tx_params) {
 		lm_context->tx_params_override = *tx_params;
-		lm_context->tx_param_dirty = 1;
 		lm_context->serdes_tx_params_valid = AL_TRUE;
+		lm_context->tx_param_dirty = 1;
 	}
 
 	if (rx_params) {
 		lm_context->rx_params_override = *rx_params;
-		lm_context->rx_param_dirty = 1;
 		lm_context->serdes_rx_params_valid = AL_TRUE;
+		lm_context->rx_param_dirty = 1;
 	}
+	spin_unlock(&lm_context->lock);
 
 	return 0;
 }
@@ -220,35 +213,37 @@ int al_eth_lm_static_parameters_get(struct al_eth_lm_context	*lm_context,
 				    struct al_serdes_adv_tx_params *tx_params,
 				    struct al_serdes_adv_rx_params *rx_params)
 {
-	if (tx_params) {
-		if (lm_context->serdes_tx_params_valid) {
-			*tx_params = lm_context->tx_params_override;
-		} else {
-			/* NULL on a port with no SerDes (1G is RGMII+external
-			 * PHY). Dereferencing it oopsed a plain sysfs read
-			 * (#277). The _set path already guards this way. */
-			if (!lm_context->serdes_obj ||
-			    !lm_context->serdes_obj->tx_advanced_params_get)
-				return -ENODEV;
-			lm_context->serdes_obj->tx_advanced_params_get(
-							lm_context->serdes_obj,
-							lm_context->lane,
-							tx_params);
-		}
+	bool tx_valid = false, rx_valid = false;
+
+	spin_lock(&lm_context->lock);
+	if (tx_params && lm_context->serdes_tx_params_valid) {
+		*tx_params = lm_context->tx_params_override;
+		tx_valid = true;
+	}
+	if (rx_params && lm_context->serdes_rx_params_valid) {
+		*rx_params = lm_context->rx_params_override;
+		rx_valid = true;
+	}
+	spin_unlock(&lm_context->lock);
+
+	/* serdes_obj is NULL on a port with no SerDes (1G is RGMII+external
+	 * PHY); dereferencing it oopsed a plain sysfs read (#277). */
+	if (tx_params && !tx_valid) {
+		if (!lm_context->serdes_obj ||
+		    !lm_context->serdes_obj->tx_advanced_params_get)
+			return -ENODEV;
+		lm_context->serdes_obj->tx_advanced_params_get(
+				lm_context->serdes_obj, lm_context->lane,
+				tx_params);
 	}
 
-	if (rx_params) {
-		if (lm_context->serdes_rx_params_valid) {
-			*rx_params = lm_context->rx_params_override;
-		} else {
-			if (!lm_context->serdes_obj ||
-			    !lm_context->serdes_obj->rx_advanced_params_get)
-				return -ENODEV;
-			lm_context->serdes_obj->rx_advanced_params_get(
-							lm_context->serdes_obj,
-							lm_context->lane,
-							rx_params);
-		}
+	if (rx_params && !rx_valid) {
+		if (!lm_context->serdes_obj ||
+		    !lm_context->serdes_obj->rx_advanced_params_get)
+			return -ENODEV;
+		lm_context->serdes_obj->rx_advanced_params_get(
+				lm_context->serdes_obj, lm_context->lane,
+				rx_params);
 	}
 
 	return 0;

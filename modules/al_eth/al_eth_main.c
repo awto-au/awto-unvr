@@ -715,31 +715,17 @@ static void al_eth_mac_addr_derive(const u8 *base, u8 *out, u32 n)
 }
 
 /*
- * Per-port MAC from NOR. Explicit DT mac-address/local-mac-address wins.
- * Otherwise: 1G port = NOR base, 10G port = base+1 (the bytes at NOR +0x6 are
+ * Per-port MAC from NOR only, never the DT: this is the independent authority
+ * al_eth_mac_verify() checks the DT and EC against (#344).
+ * 1G port = NOR base, 10G port = base+1 (the bytes at NOR +0x6 are
  * unverified and locally administered, so unused, #89).
  */
-static int al_eth_mac_addr_nor(struct device_node *np, unsigned int port_id,
-			       u8 *addr, u8 *base, bool *derived,
-			       const char **src)
+static int al_eth_mac_addr_nor(unsigned int port_id, u8 *addr, u8 *base,
+			       bool *derived, const char **src)
 {
-	static const char * const dt_props[] = {
-		"mac-address", "local-mac-address",
-	};
-	int i, rc;
+	int rc;
 
 	*derived = false;
-
-	/* of_get_mac_address() would fall back to nvmem internally; read the
-	 * properties directly so the two sources stay distinguishable. */
-	for (i = 0; i < ARRAY_SIZE(dt_props); i++) {
-		if (of_property_read_u8_array(np, dt_props[i], addr, ETH_ALEN))
-			continue;
-		if (!is_valid_ether_addr(addr))
-			continue;
-		*src = dt_props[i];
-		return 0;
-	}
 
 	rc = al_eth_mac_addr_nor_base(base);
 	if (rc)
@@ -757,6 +743,8 @@ static int al_eth_mac_addr_nor(struct device_node *np, unsigned int port_id,
 	return is_valid_ether_addr(addr) ? 0 : -EINVAL;
 }
 
+static int al_eth_mac_addr_dt(struct al_eth_adapter *adapter, u8 *addr);
+
 /*
  * Out-of-band MAC cross-check (#222). Never called from probe: a NOR read
  * needs MTD, and a PCI probe is not retried on -EPROBE_DEFER, so depending on
@@ -767,7 +755,6 @@ int al_eth_mac_verify(struct al_eth_adapter *adapter,
 		      struct al_eth_mac_check *out)
 {
 	unsigned int port_id = PCI_SLOT(adapter->pdev->devfn);
-	struct device_node *np;
 	int rc;
 
 	memset(out, 0, sizeof(*out));
@@ -783,26 +770,32 @@ int al_eth_mac_verify(struct al_eth_adapter *adapter,
 			      (rc ? "unbacked read" : "invalid address");
 	}
 
-	np = al_eth_mac_of_node(adapter->pdev);
-	if (!np) {
-		out->nor_src = "no DT node for this PCI slot";
+	if (!al_eth_mac_addr_dt(adapter, out->dt)) {
+		out->have_dt = true;
+		out->dt_src = "DT mac-address/local-mac-address";
 	} else {
-		rc = al_eth_mac_addr_nor(np, port_id, out->nor, out->nor_base,
-					 &out->derived, &out->nor_src);
-		of_node_put(np);
-		if (rc) {
-			/* MTD is a module - the cell can simply be absent. */
-			out->nor_rc = rc;
-			out->nor_src = (rc == -EPROBE_DEFER || rc == -ENODEV) ?
-				       "NOR nvmem cell not available (MTD not up?)" :
-				       "NOR read failed";
-		} else {
-			out->have_nor = true;
-		}
+		out->dt_src = "not set in DT";
 	}
 
-	out->match = out->have_ec && out->have_nor &&
-		     ether_addr_equal(out->ec, out->nor);
+	rc = al_eth_mac_addr_nor(port_id, out->nor, out->nor_base,
+				 &out->derived, &out->nor_src);
+	if (rc) {
+		/* MTD is a module - the cell can simply be absent. */
+		out->nor_rc = rc;
+		out->nor_src = (rc == -EPROBE_DEFER || rc == -ENODEV) ?
+			       "NOR nvmem cell not available (MTD not up?)" :
+			       "NOR read failed";
+	} else {
+		out->have_nor = true;
+	}
+
+	out->ec_match = out->have_ec && out->have_nor &&
+			ether_addr_equal(out->ec, out->nor);
+	out->dt_match = out->have_dt && out->have_nor &&
+			ether_addr_equal(out->dt, out->nor);
+	/* Every source that is present agrees with NOR. */
+	out->match = out->have_ec && out->have_nor && out->ec_match &&
+		     (!out->have_dt || out->dt_match);
 
 	return 0;
 }

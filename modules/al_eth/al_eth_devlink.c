@@ -38,6 +38,10 @@ static void al_eth_fmsg_mac_check(struct al_eth_adapter *adapter,
 	if (c.have_ec)
 		al_eth_fmsg_mac(fmsg, "ec_mac", c.ec);
 
+	devlink_fmsg_string_pair_put(fmsg, "dt_source", c.dt_src);
+	if (c.have_dt)
+		al_eth_fmsg_mac(fmsg, "dt_mac", c.dt);
+
 	devlink_fmsg_string_pair_put(fmsg, "nor_source", c.nor_src);
 	if (c.have_nor) {
 		al_eth_fmsg_mac(fmsg, "nor_mac", c.nor);
@@ -51,9 +55,7 @@ static void al_eth_fmsg_mac_check(struct al_eth_adapter *adapter,
 	}
 
 	/* Three states, not two: unknown is not a failure. */
-	devlink_fmsg_string_pair_put(fmsg, "verdict",
-				     !(c.have_ec && c.have_nor) ? "unknown" :
-				     c.match ? "match" : "MISMATCH");
+	devlink_fmsg_string_pair_put(fmsg, "verdict", al_eth_mac_verdict(&c));
 	devlink_fmsg_bool_pair_put(fmsg, "checked", c.have_ec && c.have_nor);
 	devlink_fmsg_bool_pair_put(fmsg, "match", c.match);
 }
