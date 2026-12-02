@@ -490,6 +490,21 @@ def test_request_left_in_spool_when_budget_spent(root, tmp_path, box):
     assert hb["requests"] == 0 and len(list((sd / "requests").glob("*.json"))) == 1
 
 
+def test_request_cut_off_at_deadline_mid_hash(root, tmp_path, box):
+    roots, sd = box
+    f = mk(root, "big")
+    fhc.cmd_request_here(str(f), 0, sd, roots, trigger=lambda n: None)
+    times = iter([0.0])  # loop check passes; the hash gate then sees the deadline gone
+    served = fhc.process_requests(
+        sd, "mirror", str(root), 50.0, {}, clock=lambda: next(times, 100.0)
+    )
+    assert served == 1 and list((sd / "requests").glob("*.json")) == []
+    (res,) = list((sd / "results").glob("*.json"))
+    r = json.loads(res.read_text())
+    assert r["state"] == "error" and "pass budget" in r["error"]
+    assert fhc.read_attrs(str(f)) is None
+
+
 def test_request_for_other_filesystem_left_alone(root, tmp_path, box):
     roots, sd = box
     f = mk(root, "a")

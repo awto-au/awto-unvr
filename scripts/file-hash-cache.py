@@ -467,10 +467,21 @@ def process_requests(
             f.unlink(missing_ok=True)
             continue
         result = {"id": req.get("id", f.stem), "requested_path": req.get("path")}
+
+        # Requests ignore I/O pressure (someone is waiting) but not the deadline: the pass must end before TIMEOUT_S.
+        def past_deadline() -> None:
+            if clock() > deadline:
+                raise BudgetExpired()
+
         try:
             _, real = resolve_under(req["path"], {name: root})
-            result["outcome"] = hash_and_record(real, None, suspects)
+            result["outcome"] = hash_and_record(real, past_deadline, suspects)
             result.update(describe(real))
+        except BudgetExpired:
+            result.update(
+                state="error",
+                error=f"not finished within the {int(BUDGET_S)} s pass budget",
+            )
         except (ValueError, KeyError, OSError) as e:
             result.update(state="error", error=str(e))
         atomic_write(res_dir / f"{f.stem}.json", json.dumps(result))
