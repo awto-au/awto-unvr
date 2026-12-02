@@ -233,6 +233,7 @@ class Throttle:
         self.pressure_fn = pressure_fn
         self.sleep = sleep
         self.clock = clock
+        self.on_poll = None  # called each pause poll (serves rehash requests)
 
     def __call__(self) -> None:
         if self.clock() > self.deadline:
@@ -246,6 +247,8 @@ class Throttle:
                 left = self.deadline - self.clock()
                 if left <= 0:
                     raise BudgetExpired()
+                if self.on_poll is not None:
+                    self.on_poll()
                 self.sleep(min(PAUSE_POLL_S, left))
         finally:
             self.hb["paused_s"] += int(self.clock() - t0)
@@ -526,7 +529,13 @@ def scan(
         atomic_write(state_dir / f"{name}.json", json.dumps(hb))
         return hb
 
-    hb["requests"] = process_requests(state_dir, name, root, deadline, suspects, clock)
+    def serve() -> None:
+        hb["requests"] += process_requests(
+            state_dir, name, root, deadline, suspects, clock
+        )
+
+    serve()
+    th.on_poll = serve  # also while paused for I/O pressure
     if not in_window(window, time.localtime(started)):
         prev_f = state_dir / f"{name}.json"
         try:
@@ -575,6 +584,7 @@ def scan(
             if clock() > deadline:
                 raise BudgetExpired()
             if hb["walked"] % WALK_GATE_FILES == 0:
+                serve()  # a waiting request is answered mid-pass, not at the next pass start
                 th()
         except BudgetExpired:
             stopped = True

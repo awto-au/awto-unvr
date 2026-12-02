@@ -106,7 +106,8 @@ Read the xattrs and `stat` the file, then:
 ## Rehash request
 - `file-hash-cache.py request PATH [--wait S]` (box side, root): path must be absolute, no `..`, resolve (symlinks followed) to a regular file under `/srv/mirror` or `/srv/single`. Else error JSON, exit 5.
 - Writes `/var/lib/awto-filehash/requests/<id>.json` and starts `awto-filehash@<fs>.service` (`--no-block`; no-op if running).
-- Each pass serves its filesystem's requests first: not subject to the run window, pressure back-off or settle window; subject to the budget (rest stays queued).
+- A pass serves its filesystem's requests at start, every 100 walked files and every 2 s while paused for pressure, so a running pass answers within seconds. Not subject to the run window, pressure back-off or settle window.
+  - Subject to the pass deadline: one cut off mid-read gets `state: error` (file too big for one pass); requests not yet started stay queued.
   - Serving = read the file; unhashed or stale → hash and write xattrs; fresh → re-verify (match updates `verified_at`; mismatch = suspect).
 - Result: `/var/lib/awto-filehash/results/<id>.json` (the `get` record plus `id`, `outcome` = hashed | verified | suspect | settling, or `state: error`); results unread after 24 h are deleted.
 - Without `--wait`: prints `{"id", "state": "queued"}`, exit 0. With `--wait S`: polls every 1 s up to `min(S, 1020)`; prints the result and exits like `get`; on timeout prints `state: pending`, exit 4.

@@ -505,6 +505,32 @@ def test_request_cut_off_at_deadline_mid_hash(root, tmp_path, box):
     assert fhc.read_attrs(str(f)) is None
 
 
+def test_request_served_mid_walk_and_while_paused(root, tmp_path, box):
+    roots, sd = box
+    for i in range(150):
+        mk(root, f"f{i:03d}")
+    target = mk(root, "zz")
+    fhc.scan(str(root), "mirror", 60, sd, pressure_fn=lambda: 0.0)  # all hashed
+    calls = []
+
+    def pressure():  # first gate: queue a request; second gate: busy for a while, queue another
+        calls.append(1)
+        if len(calls) in (1, 3):
+            fhc.cmd_request_here(str(target), 0, sd, roots, trigger=lambda n: None)
+        return 99.0 if 2 <= len(calls) <= 5 else 0.0
+
+    clock = Clock()
+
+    def tick(s):
+        clock.t += s
+
+    hb = fhc.scan(
+        str(root), "mirror", 60, sd, pressure_fn=pressure, sleep=tick, clock=clock
+    )
+    assert hb["requests"] == 2 and list((sd / "requests").glob("*.json")) == []
+    assert len(list((sd / "results").glob("*.json"))) == 2
+
+
 def test_request_for_other_filesystem_left_alone(root, tmp_path, box):
     roots, sd = box
     f = mk(root, "a")
