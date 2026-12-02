@@ -20,6 +20,10 @@
 #include <linux/gpio/driver.h>
 #include <linux/spinlock.h>
 #include <linux/clk.h>
+#include <linux/debugfs.h>
+#include <linux/fs.h>
+#include <linux/seq_file.h>
+#include <linux/uaccess.h>
 
 /* ---------------------------------------------------------------------------
  * Register definitions (from al_hal_sgpo_{common,pergroup}_regs.h)
@@ -253,6 +257,57 @@ static void al_sgpo_hw_init(struct al_sgpo *sgpo)
 	al_sgpo_rmw(ctrl, CTRL_SGI_ENABLE, CTRL_SGI_ENABLE);
 }
 
+/* debugfs: read-only dump of the block through the driver's own mapping (#329). */
+static int al_sgpo_regs_show(struct seq_file *s, void *unused)
+{
+	struct al_sgpo *sgpo = s->private;
+	unsigned int g, off;
+
+	for (off = 0; off <= AL_SGPO_COMMON_INUSE_LOW; off += 4)
+		seq_printf(s, "common+%04x %08x\n", off, readl(sgpo->regs + off));
+	for (g = 0; g < sgpo->num_groups; g++) {
+		seq_printf(s, "group%u rates %08x mode %08x invert %08x blink %08x stretch %08x all %08x\n",
+			   g,
+			   readl(al_sgpo_group_reg(sgpo, g, GRP_RATES)),
+			   readl(al_sgpo_group_reg(sgpo, g, GRP_MODE)),
+			   readl(al_sgpo_group_reg(sgpo, g, GRP_INVERT)),
+			   readl(al_sgpo_group_reg(sgpo, g, GRP_BLINK)),
+			   readl(al_sgpo_group_reg(sgpo, g, GRP_STRETCH)),
+			   readl(al_sgpo_group_reg(sgpo, g, GRP_VEC_ALL)));
+	}
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(al_sgpo_regs);
+
+/* TEMPORARY bring-up aid (#329): "poke <off> <val>" inside this block only. Remove once settled. */
+static ssize_t al_sgpo_poke_write(struct file *f, const char __user *ubuf,
+				  size_t len, loff_t *ppos)
+{
+	struct al_sgpo *sgpo = file_inode(f)->i_private;
+	unsigned int off, val;
+	char buf[32];
+
+	if (len >= sizeof(buf) || copy_from_user(buf, ubuf, len))
+		return -EINVAL;
+	buf[len] = 0;
+	if (sscanf(buf, "%x %x", &off, &val) != 2 || off & 3 ||
+	    off >= AL_SGPO_GROUP_BASE + AL_SGPO_MAX_GROUPS * AL_SGPO_GROUP_SIZE)
+		return -EINVAL;
+	writel(val, sgpo->regs + off);
+	return len;
+}
+
+static const struct file_operations al_sgpo_poke_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.write = al_sgpo_poke_write,
+};
+
+static void al_sgpo_debugfs_remove(void *dir)
+{
+	debugfs_remove_recursive(dir);
+}
+
 /* ---------------------------------------------------------------------------
  * Platform driver
  * ---------------------------------------------------------------------------
@@ -314,6 +369,14 @@ static int al_sgpo_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(dev, "failed to add GPIO chip: %d\n", ret);
 		return ret;
+	}
+
+	{
+		struct dentry *dir = debugfs_create_dir(dev_name(dev), NULL);
+
+		debugfs_create_file("regs", 0444, dir, sgpo, &al_sgpo_regs_fops);
+		debugfs_create_file("poke", 0200, dir, sgpo, &al_sgpo_poke_fops);
+		devm_add_action_or_reset(dev, al_sgpo_debugfs_remove, dir);
 	}
 
 	dev_info(dev, "Alpine SGPO driver probed. %u pins (%u groups)\n",
