@@ -204,3 +204,28 @@ def test_drop_counters_are_exposed_through_ethtool():
         assert f"AL_ETH_ETHTOOL_STAT_TX_ENTRY({name})" in SRC, name
     for name in ("dropped", "refill_fail", "empty_ring"):
         assert f"AL_ETH_ETHTOOL_STAT_RX_ENTRY({name})" in SRC, name
+
+
+# ---- MAC verify reads NOR independent of the DT (#344) ----------------------
+
+
+def test_mac_verify_nor_side_never_reads_the_dt():
+    """NOR is the reference; routing it through a DT-first helper made the
+    reporter compare the DT against itself."""
+    nor = body("al_eth_mac_addr_nor")
+    assert "of_property_read" not in nor
+    assert "al_eth_mac_addr_nor_base(" in nor
+    verify = body("al_eth_mac_verify")
+    assert "al_eth_mac_addr_nor(" in verify
+    assert "al_eth_mac_addr_dt(" in verify
+
+
+def test_mac_verify_reports_ec_dt_and_nor_with_three_way_verdict():
+    hdr = (REPO / "modules/al_eth/al_eth.h").read_text()
+    for field in ("dt[ETH_ALEN]", "have_dt", "dt_match", "ec_match"):
+        assert field in hdr, field
+    for verdict in ('"DT MISMATCH"', '"EC MISMATCH"', '"unknown"'):
+        assert verdict in hdr, verdict
+    devlink = (REPO / "modules/al_eth/al_eth_devlink.c").read_text()
+    assert '"dt_mac"' in devlink
+    assert "al_eth_mac_verdict(" in devlink

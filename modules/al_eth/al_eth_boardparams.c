@@ -316,11 +316,9 @@ static int bp_show(struct seq_file *m, void *unused)
 	}
 
 	al_eth_mac_verify(a, &mc);
-	seq_printf(m, "mac: ec %pM (%s) valid %u; nor %pM (%s) valid %u; %s\n",
-		   mc.ec, mc.ec_src, mc.have_ec, mc.nor, mc.nor_src,
-		   mc.have_nor,
-		   !(mc.have_ec && mc.have_nor) ? "unknown" :
-		   mc.match ? "match" : "MISMATCH");
+	seq_printf(m, "mac: ec %pM (%s) valid %u; dt %pM (%s) valid %u; nor %pM (%s) valid %u; %s\n",
+		   mc.ec, mc.ec_src, mc.have_ec, mc.dt, mc.dt_src, mc.have_dt,
+		   mc.nor, mc.nor_src, mc.have_nor, al_eth_mac_verdict(&mc));
 	kfree(iss);
 	return 0;
 }
