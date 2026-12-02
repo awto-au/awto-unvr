@@ -659,3 +659,55 @@ def test_pool_fio_refuses_existing_bench_dataset(monkeypatch):
     m.bench_pool_fio("h", "p", rep, "tank")
     assert not rep.checks[0][1] and "already exists" in rep.checks[0][2]
     assert not any("destroy" in c for c in calls)
+
+
+# ---- eth port binding (#315) ------------------------------------------------
+
+
+def test_iperf_server_bound_to_port_under_test():
+    m = _mod()
+    argv = m.iperf_server_argv("192.0.2.9", "enpX", 5603)
+    assert argv[argv.index("--bind-dev") + 1] == "enpX"
+    assert argv[argv.index("-B") + 1] == "192.0.2.9"
+
+
+def test_iperf_client_uses_bind_dev_not_percent_scope():
+    m = _mod()
+    argv = m.iperf_client_argv("192.0.2.9", "192.0.2.1", "enpH", 5603, 5)
+    assert argv[argv.index("--bind-dev") + 1] == "enpH"
+    assert "--bidir" in argv and not any("%" in a for a in argv)
+
+
+def test_eth_pairs_identify_box_port_by_mac():
+    m = _mod()
+    macs = {p["box_mac"] for p in m.ETH_PAIRS}
+    assert macs == {m._box.MAC_1G, m._box.MAC_10G}
+
+
+def test_eth_pair_starts_server_bound_and_resolves_iface_by_mac(monkeypatch):
+    m = _mod()
+    scripts = []
+
+    def fake(host, pw, script, timeout=60):
+        scripts.append(script)
+        if "/sys/class/net/*" in script:
+            return 0, "renamed0\n"
+        if "ip -4 -o addr" in script:
+            return 0, "2: renamed0 inet 192.0.2.9/24\n"
+        return 0, "up"
+
+    def stop(argv, **k):
+        if argv[0] == "iperf3":
+            raise RuntimeError("stop before the client runs")
+        return m.subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(m, "run_remote", fake)
+    monkeypatch.setattr(m, "_local_ip", lambda i: "192.0.2.1")
+    monkeypatch.setattr(m.subprocess, "run", stop)
+    pair = {**m.ETH_PAIRS[1], "dev_iface": "enpH"}
+    try:
+        m.bench_eth_pair("h", "p", pair, 1, m.Report(echo=False))
+    except RuntimeError:
+        pass
+    server = next(s for s in scripts if "nohup" in s)
+    assert "--bind-dev renamed0" in server and "-B 192.0.2.9" in server

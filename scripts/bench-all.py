@@ -131,6 +131,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import signal
 import socket
 import subprocess
@@ -155,6 +156,7 @@ ETH_PAIRS = (
         "dev_iface": "enp8s0",
         "dev_speed": 10000,
         "label": "1G",
+        "box_mac": _box.MAC_1G,
         "port": 5602,
     },
     {
@@ -162,6 +164,7 @@ ETH_PAIRS = (
         "dev_iface": "enp8s0",
         "dev_speed": 10000,
         "label": "10G",
+        "box_mac": _box.MAC_10G,
         "port": 5603,
     },
 )
@@ -267,10 +270,45 @@ def _dev_iface(pair: dict) -> str:
     return pair["dev_iface"]
 
 
+def iperf_server_argv(box_ip: str, box_iface: str, port: int) -> list[str]:
+    """Box-side server, bound to the port under test. The box->host leg of
+    --bidir leaves through the server's socket, so only a server-side
+    SO_BINDTODEVICE pins it (#315, #170 weak-host routing)."""
+    return ["iperf3", "-s", "-p", str(port), "-B", box_ip, "--bind-dev", box_iface]
+
+
+def iperf_client_argv(
+    target: str, local_ip: str, dev_iface: str, port: int, duration: int
+) -> list[str]:
+    return [
+        "iperf3", "-c", target, "-B", local_ip, "--bind-dev", dev_iface,
+        "-p", str(port), "-t", str(duration), "-P", "4", "--bidir",
+    ]  # fmt: skip
+
+
+def _box_iface_by_mac(host: str, password: str, mac: str, fallback: str) -> str:
+    """Interface name on the box that owns `mac`; names shift, MACs do not."""
+    _rc, out = run_remote(
+        host,
+        password,
+        f"for d in /sys/class/net/*; do "
+        f'[ "$(cat $d/address 2>/dev/null)" = "{mac}" ] && echo ${{d##*/}}; done',
+    )
+    names = out.split()
+    return names[0] if len(names) == 1 else fallback
+
+
 def bench_eth_pair(
     host: str, password: str, pair: dict, duration: int, report: Report
 ) -> None:
     label = pair["label"]
+    if pair.get("box_mac"):
+        pair = {
+            **pair,
+            "box_iface": _box_iface_by_mac(
+                host, password, pair["box_mac"], pair["box_iface"]
+            ),
+        }
     target = _iface_ip(host, password, pair["box_iface"])
     if target is None:
         report.add(f"eth {label}", False, f"couldn't get IP for {pair['box_iface']}")
@@ -300,7 +338,8 @@ def bench_eth_pair(
         host,
         password,
         f"pkill -f '^iperf3 -s -p {port}' 2>/dev/null; "
-        f"nohup iperf3 -s -p {port} > /root/bench-all-iperf-server-{port}.log 2>&1 & disown; echo started",
+        f"nohup {shlex.join(iperf_server_argv(target, pair['box_iface'], port))} "
+        f"> /root/bench-all-iperf-server-{port}.log 2>&1 & disown; echo started",
     )
     for _ in range(40):
         _rc, out = run_remote(
@@ -316,25 +355,9 @@ def bench_eth_pair(
 
     try:
         result = subprocess.run(
-            [
-                "iperf3",
-                "-c",
-                target,
-                "-B",
-                f"{local_ip}%{pair['dev_iface']}",
-                "-p",
-                str(port),
-                "-t",
-                str(duration),
-                "-P",
-                "4",
-                "--bidir",
-                # iperf3 has no built-in connect timeout - if SO_BINDTODEVICE
-                # picks an interface with no real L2 path to the target (dead
-                # link, ARP not resolving), it hangs at connect() forever
-                # rather than erroring, so the process-level timeout below is
-                # the only thing that ever ends it.
-            ],
+            # iperf3 has no connect timeout: a bound port with no L2 path
+            # hangs in connect(); the process timeout below is the only exit.
+            iperf_client_argv(target, local_ip, pair["dev_iface"], port, duration),
             capture_output=True,
             text=True,
             check=False,
