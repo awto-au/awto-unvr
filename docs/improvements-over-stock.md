@@ -64,6 +64,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 | Jumbo MTU 9000 | not set | Deliberately off: needs every peer and switch port at 9000. #386 |
 | Fans follow drive temperature (on at 60 C, off at 59 C) and SoC (on 80 C, off 50 C) | NM | `scripts/unvr-fand.py`, #373 |
 | SoC die temperature (al_thermal) with the critical trip working | `differs` (the 105 C trip cannot fire in the imported fork; vendor returns `1000*temp`) | #279 (our regression, fixed 92077bb), #294 vendor `ever_valid` latch fixed e17bb76 |
+| NAND ONFI timing mode 1 -> 2 (DT `max-onfi-timing-mode`, now read by the driver) | `differs` (vendor compiled cap mode 1) | #275, 2026-12-02: 16 MiB read 1.19 -> 0.99 s; write test + BCH parity PASS. Mode 3 hung the box on write (controller mode-3 tWC ~26 ns < chip 30 ns at 1.8 V) |
 | Btrfs RAID1 mirror, bees dedupe, per-file SHA-256 xattr cache | new capability | #372, #373, #378 |
 | White logo LED on at power-up, blue = disk activity | NM | #123 |
 

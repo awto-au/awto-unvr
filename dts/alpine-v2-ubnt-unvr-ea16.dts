@@ -807,7 +807,8 @@
 			interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&sbclk>;
 			clock-names = "sbclk";
-			max-onfi-timing-mode = <1>;
+			/* Mode 2: fastest that passes; mode 3 hung the box on write (#275). */
+			max-onfi-timing-mode = <2>;
 			#address-cells = <1>;
 			#size-cells = <1>;
 			status = "okay";
