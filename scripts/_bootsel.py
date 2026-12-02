@@ -24,6 +24,9 @@ from _repo import REPO
 
 ENV_HELPER = REPO / "scripts" / "uboot_env.py"
 DEFCONFIG = REPO / "uboot-port" / "configs" / "alpine_v2_unvr_defconfig"
+CPUPLL_C = REPO / "uboot-port" / "board" / "annapurna" / "alpine" / "al_cpupll.c"
+# awto-uboot clock/L2 env (#29); *_once is cleared + saved by U-Boot before it applies.
+CPU_KEYS = ("cpu_mhz", "cpu_mhz_once", "l2_lat", "l2_lat_once")
 PROFILE_DIR = "/boot/awto"
 PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -72,6 +75,51 @@ def defconfig_bootcmd() -> str:
     if not m or "\\" in m.group(1) or '"' in m.group(1):
         raise RuntimeError(f"CONFIG_BOOTCOMMAND missing or has escapes in {DEFCONFIG}")
     return m.group(1)
+
+
+def cpu_mhz_table() -> frozenset[int]:
+    """MHz values awto-uboot accepts: the AL_CPUPLL_ENT rows of al_cpupll.c (one source)."""
+    got = frozenset(
+        int(m)
+        for m in re.findall(r"^\s*AL_CPUPLL_ENT\((\d+),", CPUPLL_C.read_text(), re.M)
+    )
+    if not got:
+        raise RuntimeError(f"no AL_CPUPLL_ENT rows in {CPUPLL_C}")
+    return got
+
+
+def check_cpu_mhz(v: str) -> str:
+    if not v.isdigit() or int(v) not in cpu_mhz_table():
+        raise ValueError(f"cpu MHz {v!r} not in {sorted(cpu_mhz_table())}")
+    return v
+
+
+def check_l2_lat(v: str) -> str:
+    """'D,T[,S]': data 2-8 cycles, tag 2-5 cycles, S 0/1 (same rule as l2_parse() in U-Boot)."""
+    parts = v.split(",")
+    ok = 2 <= len(parts) <= 3 and all(p.isdigit() for p in parts)
+    if ok:
+        d, t, s = (int(p) for p in (parts + ["0"])[:3])
+        ok = 2 <= d <= 8 and 2 <= t <= 5 and s in (0, 1)
+    if not ok:
+        raise ValueError(f"l2 latency {v!r}: want D,T[,S] with D 2-8, T 2-5, S 0/1")
+    return v
+
+
+def cpu_assigns(mhz: str | None, l2: str | None, default: bool) -> list[str]:
+    """uboot_env.py assignments; 'stock' deletes the key, None leaves it alone."""
+    sfx = "" if default else "_once"
+    out = []
+    for key, v, check in (
+        ("cpu_mhz", mhz, check_cpu_mhz),
+        ("l2_lat", l2, check_l2_lat),
+    ):
+        if v is None:
+            continue
+        out.append(f"{key}{sfx}=" + ("" if v == "stock" else check(v)))
+    if not out:
+        raise ValueError("nothing to set: give MHZ and/or --l2")
+    return out
 
 
 def check_profile_name(name: str) -> None:
