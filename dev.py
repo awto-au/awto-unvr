@@ -1401,6 +1401,15 @@ def cmd_cpu_pll(extra: list[str]) -> int:
 
 
 @command(
+    "write/read-back probe of on-chip SRAM regions via /dev/mem (scripts/sram-probe.py, #393)",
+    args="ll | eth | eth-gap",
+    kind="action",
+)
+def cmd_sram_probe(extra: list[str]) -> int:
+    return _run_script("scripts/sram-probe.py", extra)
+
+
+@command(
     "copy /srv data off the Samsung root onto the btrfs mirror, then dry-run verify "
     "(scripts/srv-to-mirror.py)",
     args="[--verify]",
