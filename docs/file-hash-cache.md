@@ -139,7 +139,7 @@ Read the xattrs and `stat` the file, then:
 - Outside the window the heartbeat keeps the last real pass's counters and updates `finished`, `note`.
 
 ## Not built
-- Network API for clients that cannot read xattrs (SMB, hosts without NFS), and a network path for rehash requests (today: ssh to the box). Decision pending, see #390.
+- Network API (HTTP) for clients that cannot read xattrs: not built. Decision (Dan 2026-12-02, #390): off-box access is NFS (read `user.sha256*` xattrs) + ssh (`get` / `request`).
 - Reverse lookup (`sha256` → paths). Needs an index; the xattrs only answer path → hash.
 - fs-verity for sealed archives: needs `CONFIG_FS_VERITY` (not enabled) and a test against bees.
 
