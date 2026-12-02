@@ -81,7 +81,7 @@ Full verified list with file:line: issue #381 comment of 2026-11-24.
 | Change | Stock | Evidence |
 |---|---|---|
 | Linux 4.x -> mainline 7.4-rc4 | differs | #4, #6, #13, #41; branch awto-au/linux `unvr/port-7.4-rc4` |
-| CPU clock: stays at the strap 1700 MHz (no overclock in force) | `same` | #29, 2026-12-02: 2000 MHz passed 60 s stress but oopsed after ~4 min of real load (rsync, CPU0 jumped into its stack in tick_irq_enter) and broke NAND writes (`nandwrite` ETIMEDOUT); 2100 hangs under Linux, 2200 even with memory quiet. Timer `awto-cpu-mhz` uninstalled |
+| CPU 1700 -> 2000 MHz with L2 data/tag RAM latency 3 -> 4 cycles, set by awto-uboot before caches (`cpu_mhz=2000`, `l2_lat=4,4`; `./dev.py boot-next cpu`) | `differs` (strap 1700 MHz, al_boot L2 3/3) | #29, 2026-12-02: vs stock int64 +17.4 %, L1 FP +15.4 %, L2-bound +13.8 %, DRAM rate +14.4 %, 4-core mixed +17.6 % (bench-history/clock-bench.jsonl). 2000 with L2 3/3 oopsed after ~4 min of mixed load; with 4/4 clean. 2100 fails even with L2 5/5 |
 | Boot from USB SSD (Micron 480 GB) by default, fallback to the SATA SSD | `differs` (stock boots NAND/USB stick) | #360 closed 2026-12-02: fallback and default boot both tested |
 | awto-uboot 2026.x chained from NAND; boot profiles from SSD without a console | differs | #216, docs/boot-select.md |
 | RTC works at 400 kHz I2C (no ABORT wedge) | n/a (4.19 has no abort code) | #86 |

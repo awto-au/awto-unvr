@@ -1383,6 +1383,15 @@ def cmd_find_console(extra: list[str]) -> int:
 
 
 @command(
+    "short stress-ng set to compare CPU clock / L2 latency settings (scripts/clock-bench.py, #29)",
+    args="[LABEL]",
+    kind="action",
+)
+def cmd_clock_bench(extra: list[str]) -> int:
+    return _run_script("scripts/clock-bench.py", extra)
+
+
+@command(
     "runtime CPU PLL overclock on woomera: status, set MHZ (plan; --go writes), bench (scripts/cpu-pll.py, #29)",
     args="status | set MHZ [--go] | bench | install MHZ | uninstall",
     kind="action",

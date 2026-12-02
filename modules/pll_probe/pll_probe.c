@@ -84,11 +84,23 @@ static int probe_fn(void *data)
 	return 0;
 }
 
+static unsigned int l2read;
+module_param(l2read, uint, 0444);
+MODULE_PARM_DESC(l2read, "1 = only print L2CTLR_EL1 (data/tag RAM latency) and exit");
+
 static int __init pll_probe_init(void)
 {
 	struct probe p = { .window = (u64)arch_timer_get_cntfrq() * ms / 1000 };
 	u32 old1;
 	int i, ret;
+
+	if (l2read) {
+		u64 v = read_sysreg_s(sys_reg(3, 1, 11, 0, 2));	/* L2CTLR_EL1, Cortex-A57 */
+
+		pr_info("pll_probe: L2CTLR_EL1=0x%llx data_lat=%llu tag_lat=%llu data_setup=%llu tag_setup=%llu (fields+1 = cycles)\n",
+			v, (v & 7) + 1, ((v >> 6) & 7) + 1, (v >> 5) & 1, (v >> 9) & 1);
+		return -EAGAIN;
+	}
 
 	for (i = 0; i < ARRAY_SIZE(v1_100); i++)
 		if (v1_100[i].mhz == mhz)

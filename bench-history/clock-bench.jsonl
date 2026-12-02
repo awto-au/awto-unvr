@@ -1,0 +1,3 @@
+{"t": "2026-12-02T12:21:48+1100", "label": "1700-l2-3", "setting": "'mhz': 1700.0 data_lat=3 tag_lat=3", "int64": 1171.18, "matrixprod": 25.94, "cache-l2": 189744.77, "memrate": 86.73, "cpu4-all": 480.22}
+{"t": "2026-12-02T12:22:10+1100", "label": "2000-l2-3", "setting": "'mhz': 2000.0 data_lat=3 tag_lat=3", "int64": 1379.19, "matrixprod": 30.64, "cache-l2": 235505.72, "memrate": 100.11, "cpu4-all": 565.5}
+{"t": "2026-12-02T12:23:49+1100", "label": "2000-l2-4", "setting": "'mhz': 2000.0 data_lat=4 tag_lat=4", "int64": 1374.86, "matrixprod": 29.93, "cache-l2": 215879.64, "memrate": 99.26, "cpu4-all": 564.58}
