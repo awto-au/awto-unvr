@@ -27,8 +27,7 @@ Lazy SHA-256 of every file on woomera's data filesystems, stored in the file's o
   - Pauses are bounded by the pass budget: budget gone while paused → pass ends, work resumes next pass.
   - The scan's own stalls count in `some`, so a lone scan runs at a low duty cycle; deliberate.
   - Heartbeat records `pauses` and `paused_s`.
-- Run window `--window HH:MM-HH:MM` local time (default `22:00-07:00`; `off` disables).
-  - Assumption: Dan said "ten to seven", read as 22:00-07:00. Confirm.
+- Run window `--window HH:MM-HH:MM` local time (default `off`: hash any time, the I/O-pressure back-off yields to other work; Dan 2026-12-02).
   - Spool requests are served outside the window.
 
 | Setting | Value | Why |

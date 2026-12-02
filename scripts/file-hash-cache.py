@@ -55,7 +55,7 @@ PSI_PAUSE_ABOVE = 10.0
 PSI_PATH = "/proc/pressure/io"
 # Kernel refreshes PSI averages every 2 s; polling faster reads the same number.
 PAUSE_POLL_S = 2.0
-DEFAULT_WINDOW = "22:00-07:00"  # assumption: Dan said "ten to seven"
+DEFAULT_WINDOW = "off"  # Dan 2026-12-02: hash any time; the I/O-pressure back-off keeps it out of the way
 REVERIFY_DAYS = 90
 REVERIFY_CAND_MAX = 50000  # bounds memory; the oldest-verified files are kept
 SUSPECT_LIST_MAX = 50  # heartbeat list cap; the full set is in NAME.suspects.json
