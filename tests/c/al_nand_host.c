@@ -114,7 +114,18 @@ static struct {
 	int int_en_writes, int_en_unlocked, isr_calls;
 	unsigned int read_delay_us; /* BUF_RDRDY rises this long after the request */
 	unsigned long long data_ready_at_us;
+
+	/* data-out: each byte written (data or spare) takes wr_ns_per_byte on
+	 * the device bus; the FIFO cannot drain, and BUF_WRRDY stays low while
+	 * more than one codeword is still to be clocked out. 0 = instant. */
+	unsigned int wr_ns_per_byte;
+	unsigned long long wr_busy_until_ns;
+	int spare_phase;
+	unsigned int spare_lo;
+	unsigned int spare_write_count; /* last SPARE_WRITE_COUNT seen */
 } ctl;
+
+#define MODEL_CW_BYTES 512
 
 static irqreturn_t (*k_irq_handler)(int, void *);
 static void *k_irq_dev;
@@ -123,15 +134,27 @@ static struct clk fake_clk = { .rate = 500000000 };
 static int k_clk_err;
 static int k_irq_ret = 5;
 
+static void data_out(unsigned int bytes)
+{
+	unsigned long long now_ns = k_now_us * 1000;
+
+	if (ctl.wr_busy_until_ns < now_ns)
+		ctl.wr_busy_until_ns = now_ns;
+	ctl.wr_busy_until_ns += (unsigned long long)bytes * ctl.wr_ns_per_byte;
+}
+
 static unsigned int stat_now(void)
 {
 	unsigned int s = ctl.latched;
+	unsigned long long now_ns = k_now_us * 1000;
 
-	if (k_now_us >= ctl.fifo_retire_us)
+	if (k_now_us >= ctl.fifo_retire_us && now_ns >= ctl.wr_busy_until_ns)
 		s |= AL_NAND_INTR_STATUS_CMD_BUF_EMPTY;
 	if (ctl.rd_head != ctl.rd_tail && k_now_us >= ctl.data_ready_at_us)
 		s |= AL_NAND_INTR_STATUS_BUF_RDRDY;
-	s |= AL_NAND_INTR_STATUS_BUF_WRRDY;
+	if (ctl.wr_busy_until_ns <=
+	    now_ns + (unsigned long long)MODEL_CW_BYTES * ctl.wr_ns_per_byte)
+		s |= AL_NAND_INTR_STATUS_BUF_WRRDY;
 	return s;
 }
 
@@ -239,6 +262,17 @@ static void cmd_entry(uint32_t e)
 			rd_fill(ctl.count_lo | (arg << 8));
 		}
 		break;
+	case AL_NAND_COMMAND_TYPE_SPARE_WRITE_COUNT:
+		retire_after(0);
+		if (!ctl.spare_phase) {
+			ctl.spare_lo = arg;
+			ctl.spare_phase = 1;
+		} else {
+			ctl.spare_phase = 0;
+			ctl.spare_write_count = ctl.spare_lo | (arg << 8);
+			data_out(ctl.spare_write_count);
+		}
+		break;
 	case AL_NAND_COMMAND_TYPE_STATUS_WRITE:
 		retire_after(0);
 		if (ctl.last_cmd == NAND_CMD_SET_FEATURES && ctl.feat_bytes < 4) {
@@ -285,6 +319,10 @@ void host_nand_wr32(volatile void *a, uint32_t v)
 		cmd_entry(v);
 		return;
 	}
+	if (off == OFF_DATA) {
+		data_out(4);
+		return;
+	}
 	if (off == REG(nfc_int_stat)) {
 		ctl.latched &= ~v; /* write-1-to-clear */
 		return;
@@ -317,6 +355,10 @@ unsigned long wait_for_completion_timeout(struct completion *c, unsigned long j)
 	if (ctl.data_ready_at_us > k_now_us &&
 	    ctl.data_ready_at_us - k_now_us < (unsigned long long)j * 1000)
 		k_now_us = ctl.data_ready_at_us;
+	if (!(stat_now() & AL_NAND_INTR_STATUS_BUF_WRRDY)) /* buffer space frees */
+		k_now_us = (ctl.wr_busy_until_ns -
+			    (unsigned long long)MODEL_CW_BYTES * ctl.wr_ns_per_byte +
+			    999) / 1000;
 	fire_irq_if_pending(); /* the interrupt the controller would raise */
 	if (c->done) {
 		c->done--;
@@ -729,7 +771,7 @@ static int do_probe(void)
 	ec.algorithm = AL_NAND_ECC_ALGORITHM_BCH;
 	ec.num_corr_bits = AL_NAND_ECC_BCH_NUM_CORR_BITS_8;
 	ec.messageSize = 0;
-	ec.spareAreaOffset = 4096 + 132;
+	ec.spareAreaOffset = 4096 + 4; /* box dmesg: "spare off 4100" */
 	al_nand_properties_encode(ctl.pbs, &dp, &ec, &xp);
 
 	memset(&pdev, 0, sizeof(pdev));
@@ -1095,6 +1137,90 @@ static int t_write_page_oob_required(void)
 	return 0;
 }
 
+/* #275: parity count is the HAL's (8 x 16 for BCH-8 / 512 B), not oobsize - 4. */
+static int t_ecc_bytes_from_hal(void)
+{
+	struct mtd_oob_region r;
+	struct mtd_info *mtd;
+	u8 buf[4096] = { 0 };
+	int ret, avail = 0, i;
+
+	if (do_probe())
+		return 1;
+	bind();
+	mtd = nand_to_mtd(chip);
+
+	CHECK(nand->ecc_offset == 4, "ecc_offset 4 (PBS spare offset - page)");
+	CHECK(nand->ecc_bytes == 128, "ecc_bytes 128 = 8 codewords x 16 B");
+	CHECK(chip->ecc.bytes == 16 && chip->ecc.total == 128,
+	      "ecc.bytes 16 per step, total 128");
+	CHECK(mtd->ooblayout->ecc(mtd, 0, &r) == 0 && r.offset == 4 && r.length == 128,
+	      "ooblayout ecc = [4, 132)");
+	CHECK(mtd->ooblayout->ecc(mtd, 1, &r) == -ERANGE, "...one ecc section");
+	CHECK(mtd->ooblayout->free(mtd, 0, &r) == 0 && r.offset == 2 && r.length == 2,
+	      "free section 0 = [2, 4)");
+	CHECK(mtd->ooblayout->free(mtd, 1, &r) == 0 && r.offset == 132 && r.length == 92,
+	      "free section 1 = [132, 224)");
+	for (i = 0; mtd->ooblayout->free(mtd, i, &r) == 0; i++)
+		avail += r.length;
+	CHECK(avail == 94, "oobavail 94");
+
+	ret = al_nand_ecc_write_page(chip, buf, 0, 7);
+	CHECK(ret == 0, "ecc write_page succeeds");
+	CHECK(ctl.spare_write_count == 128, "SPARE_WRITE_COUNT carries 128, not 220");
+	return 0;
+}
+
+/* #320: the FIFO drain behind data-out is bounded by the data still to clock out. */
+static void data_out_case(unsigned int mode, unsigned int ns_per_byte, int expect_ok,
+			  const char *name)
+{
+	struct nand_interface_config c = { .type = NAND_SDR_IFACE };
+	u8 buf[4096] = { 0 };
+	char m[160];
+	int ret;
+
+	if (do_probe()) {
+		CHECK(0, "probe");
+		return;
+	}
+	bind();
+	c.timings.mode = mode;
+	chip->controller->ops->setup_interface(chip, 0, &c);
+	ctl.wr_ns_per_byte = ns_per_byte;
+	k_err_count = 0;
+	quiet = !expect_ok;
+	ret = al_nand_ecc_write_page(chip, buf, 0, 7);
+	quiet = 0;
+
+	snprintf(m, sizeof(m), "%s: write_page %s (got %d)", name,
+		 expect_ok ? "succeeds" : "times out", ret);
+	CHECK(expect_ok ? ret == 0 : ret == -ETIMEDOUT, m);
+	snprintf(m, sizeof(m), "%s: %d errors logged", name, k_err_count);
+	CHECK(expect_ok ? k_err_count == 0 : k_err_count >= 1, m);
+	snprintf(m, sizeof(m), "%s: latch clear afterwards", name);
+	CHECK(nand->op_err == 0, m);
+}
+
+static int t_data_out_bound(void)
+{
+	if (do_probe())
+		return 1;
+	bind();
+	nand->data_out_pending = true;
+	CHECK(al_nand_cmd_fifo_limit_us(nand) == 64 + 36,
+	      "mode 1 bound: 64 + 1.25 x (512 + 128) x 45 ns = 100 us");
+	nand->data_out_pending = false;
+	CHECK(al_nand_cmd_fifo_limit_us(nand) == 64, "no data out: 64 us");
+
+	/* mode 0 at tWC leaves ~100 us to clock out: over the old flat 64 us */
+	data_out_case(0, 100, 1, "mode 0, device at tWC");
+	data_out_case(1, 45, 1, "mode 1, device at tWC");
+	/* 3x slower than tWC is a fault: still caught, at the derived bound */
+	data_out_case(1, 135, 0, "mode 1, device at 3 x tWC");
+	return 0;
+}
+
 static const struct {
 	const char *name;
 	int (*fn)(void);
@@ -1120,6 +1246,8 @@ static const struct {
 	{ "isr_spurious_returns_none", t_isr_spurious_returns_none },
 	{ "read_page_oob_required", t_read_page_oob_required },
 	{ "write_page_oob_required", t_write_page_oob_required },
+	{ "ecc_bytes_from_hal", t_ecc_bytes_from_hal },
+	{ "data_out_bound", t_data_out_bound },
 };
 
 int main(int argc, char **argv)

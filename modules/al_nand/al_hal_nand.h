@@ -355,6 +355,20 @@ void al_nand_cw_config(
 	uint32_t		cw_count);
 
 /**
+ * ECC spare (parity) bytes per code word, as the page read/write sequence
+ * generators use it, for the ECC config last given to al_nand_dev_config().
+ * Awto addition (#275): the generators' value, exported for callers that
+ * issue SPARE_READ/WRITE_COUNT themselves.
+ *
+ * @param  obj
+ *             The object context
+ *
+ * @returns    Spare bytes per code word
+ */
+int al_nand_cw_spare_cnt_get(
+	struct al_nand_ctrl_obj	*obj);
+
+/**
  * NAND code word configuration through DMA - preapre buffer
  *
  * Configures the code word settings for the next read/write sequence through

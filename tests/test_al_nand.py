@@ -54,6 +54,8 @@ CASES = [
     "isr_spurious_returns_none",
     "read_page_oob_required",
     "write_page_oob_required",
+    "ecc_bytes_from_hal",
+    "data_out_bound",
 ]
 
 
