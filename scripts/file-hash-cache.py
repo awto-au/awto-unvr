@@ -507,11 +507,12 @@ def scan(
     state_dir: Path = STATE_DIR,
     window=None,
     reverify_days: float = REVERIFY_DAYS,
-    pressure_fn=read_pressure,
+    pressure_fn=None,
     sleep=time.sleep,
     clock=time.time,
 ) -> dict:
     """One pass of a lap, resumed from the cursor. Returns the heartbeat (also state_dir/NAME.json)."""
+    pressure_fn = pressure_fn or read_pressure
     started = clock()
     deadline = started + budget_s
     state_dir.mkdir(parents=True, exist_ok=True)

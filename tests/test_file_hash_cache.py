@@ -16,6 +16,12 @@ fhc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fhc)
 
 
+@pytest.fixture(autouse=True)
+def _no_host_io_pressure(monkeypatch):
+    """Real /proc/pressure/io is high while the gate runs and would throttle every scan."""
+    monkeypatch.setattr(fhc, "read_pressure", lambda path=fhc.PSI_PATH: 0.0)
+
+
 def _xattr_ok(d: Path) -> bool:
     p = d / ".probe"
     p.write_text("x")
