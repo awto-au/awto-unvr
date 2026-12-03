@@ -3813,6 +3813,45 @@ static void al_eth_check_for_empty_rx_ring(struct al_eth_adapter *adapter)
 	}
 }
 
+/**
+ * al_eth_check_for_stuck_vectors - re-poll a queue whose vector is masked with no poll pending
+ *
+ * A vector auto-masks when it fires and only the poll's unmask re-arms it. Mask
+ * set + NAPI_STATE_SCHED clear is a nanosecond window in normal operation; seen
+ * on two ticks running it is a lost wakeup and nothing will ever unmask it.
+ * Scheduling NAPI makes the poll do the unmask (#379, ena missing-interrupt check).
+ */
+static void al_eth_check_for_stuck_vectors(struct al_eth_adapter *adapter)
+{
+	struct unit_regs __iomem *regs_base = (struct unit_regs __iomem *)adapter->udma_base;
+	void __iomem *iofic = al_udma_iofic_reg_base_get(regs_base, AL_UDMA_IOFIC_LEVEL_PRIMARY);
+	u32 mask_b = al_iofic_read_mask(iofic, AL_INT_GROUP_B);
+	u32 mask_c = al_iofic_read_mask(iofic, AL_INT_GROUP_C);
+	int i;
+
+	for (i = 0; i < adapter->num_rx_queues + adapter->num_tx_queues; i++) {
+		bool rx = i < adapter->num_rx_queues;
+		int q = rx ? i : i - adapter->num_rx_queues;
+		struct al_eth_ring *ring = rx ? &adapter->rx_ring[q] : &adapter->tx_ring[q];
+		struct napi_struct *napi = &adapter->al_napi[i].napi;
+		bool stuck = ((rx ? mask_b : mask_c) & BIT(q)) &&
+			     !test_bit(NAPI_STATE_SCHED, &napi->state);
+
+		if (!stuck) {
+			ring->stuck_ticks = 0;
+			continue;
+		}
+		if (++ring->stuck_ticks < AL_ETH_STUCK_VECTOR_TICKS)
+			continue;
+
+		ring->stuck_ticks = 0;
+		ring->vector_stalls++;
+		netdev_warn(adapter->netdev, "%s queue %d: vector masked with no poll pending, polling to recover (stall %u)\n",
+			    rx ? "rx" : "tx", q, ring->vector_stalls);
+		napi_schedule(napi);
+	}
+}
+
 static void al_eth_rx_watchdog(struct timer_list *t)
 {
 	struct al_eth_adapter *adapter = timer_container_of(adapter, t, rx_watchdog);
@@ -3821,6 +3860,7 @@ static void al_eth_rx_watchdog(struct timer_list *t)
 		return;
 
 	al_eth_check_for_empty_rx_ring(adapter);
+	al_eth_check_for_stuck_vectors(adapter);
 	mod_timer(&adapter->rx_watchdog,
 		  round_jiffies(jiffies + AL_ETH_RX_WATCHDOG_PERIOD));
 }

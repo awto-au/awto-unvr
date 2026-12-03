@@ -235,6 +235,8 @@ struct al_eth_ring {
 	struct net_device *netdev;
 	struct al_udma_q_params	q_params;
 	u8 empty_rx_queue;	/* RX only: consecutive empty looks by the watchdog */
+	u8 stuck_ticks;		/* consecutive watchdog ticks: vector masked, NAPI idle */
+	unsigned int vector_stalls; /* times the watchdog re-polled a stuck vector */
 
 	struct u64_stats_sync syncp;
 	union {
@@ -253,6 +255,8 @@ struct al_eth_ring {
 #define AL_ETH_RX_WATCHDOG_PERIOD	HZ
 /* mgmt handler: max A/B drain passes; a cause storm must not pin the CPU in hardirq */
 #define AL_ETH_MGMT_DRAIN_PASSES	4
+/* 2 ticks of HZ: the masked/not-scheduled window is ns, a lost wakeup persists */
+#define AL_ETH_STUCK_VECTOR_TICKS	2
 #define AL_ETH_EMPTY_RX_REFILL		3
 
 #define AL_ETH_RX_RING_IDX_ADD(rx_ring, idx, n) (((idx) + (n)) & (AL_ETH_DEFAULT_RX_DESCS - 1))
