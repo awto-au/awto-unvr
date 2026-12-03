@@ -1426,16 +1426,30 @@ static irqreturn_t al_eth_intr_msix_mgmt(int irq, void *data)
 	struct al_eth_adapter *adapter = data;
 	struct unit_regs __iomem *regs_base = (struct unit_regs __iomem *)adapter->udma_base;
 	uint32_t cause_d, cause_a, cause_b, err_a, err_b, hints;
+	uint32_t a, b;
+	int i;
 
+	/* Group D latches the secondary summary on its rising edge only: clear D
+	 * first, then drain A and B until both read zero in one pass. A cause left
+	 * set keeps the summary high with no new edge, and the handler goes deaf
+	 * (#379). A cause landing after the zero pass is a fresh edge. */
 	cause_d = al_udma_iofic_read_and_clear_cause(regs_base,
 					   AL_UDMA_IOFIC_LEVEL_PRIMARY,
 					   AL_INT_GROUP_D);
-	cause_a = al_udma_iofic_read_and_clear_cause(regs_base,
+	cause_a = 0;
+	cause_b = 0;
+	for (i = 0; i < AL_ETH_MGMT_DRAIN_PASSES; i++) {
+		a = al_udma_iofic_read_and_clear_cause(regs_base,
 					   AL_UDMA_IOFIC_LEVEL_SECONDARY,
 					   AL_INT_GROUP_A);
-	cause_b = al_udma_iofic_read_and_clear_cause(regs_base,
+		b = al_udma_iofic_read_and_clear_cause(regs_base,
 					   AL_UDMA_IOFIC_LEVEL_SECONDARY,
 					   AL_INT_GROUP_B);
+		if (!a && !b)
+			break;
+		cause_a |= a;
+		cause_b |= b;
+	}
 
 	err_a = cause_a & AL_UDMA_IOFIC_2ND_GROUP_A_ERROR_INTS;
 	err_b = cause_b & AL_UDMA_IOFIC_2ND_GROUP_B_ERROR_INTS;
@@ -3691,6 +3705,8 @@ al_eth_tx_poll(struct napi_struct *napi, int budget)
 
 	/* all work done, exit the polling mode */
 	napi_complete(napi);
+	/* SCHED must be visible as clear before the vector can fire again (#379) */
+	wmb();
 	al_reg_write32_relaxed(tx_ring->unmask_reg_offset, tx_ring->unmask_val);
 	return 0;
 }
@@ -3761,6 +3777,8 @@ al_eth_rx_poll_finish(struct al_eth_adapter *adapter, struct al_eth_ring *rx_rin
 		napi_complete(napi);
 		if (adapter->adaptive_intr_rate)
 			al_eth_update_intr_moderation(adapter, qid, AL_ETH_RX);
+		/* SCHED must be visible as clear before the vector can fire again (#379) */
+		wmb();
 		al_reg_write32_relaxed(rx_ring->unmask_reg_offset, rx_ring->unmask_val);
 	}
 }
@@ -3795,6 +3813,45 @@ static void al_eth_check_for_empty_rx_ring(struct al_eth_adapter *adapter)
 	}
 }
 
+/**
+ * al_eth_check_for_stuck_vectors - re-poll a queue whose vector is masked with no poll pending
+ *
+ * A vector auto-masks when it fires and only the poll's unmask re-arms it. Mask
+ * set + NAPI_STATE_SCHED clear is a nanosecond window in normal operation; seen
+ * on two ticks running it is a lost wakeup and nothing will ever unmask it.
+ * Scheduling NAPI makes the poll do the unmask (#379, ena missing-interrupt check).
+ */
+static void al_eth_check_for_stuck_vectors(struct al_eth_adapter *adapter)
+{
+	struct unit_regs __iomem *regs_base = (struct unit_regs __iomem *)adapter->udma_base;
+	void __iomem *iofic = al_udma_iofic_reg_base_get(regs_base, AL_UDMA_IOFIC_LEVEL_PRIMARY);
+	u32 mask_b = al_iofic_read_mask(iofic, AL_INT_GROUP_B);
+	u32 mask_c = al_iofic_read_mask(iofic, AL_INT_GROUP_C);
+	int i;
+
+	for (i = 0; i < adapter->num_rx_queues + adapter->num_tx_queues; i++) {
+		bool rx = i < adapter->num_rx_queues;
+		int q = rx ? i : i - adapter->num_rx_queues;
+		struct al_eth_ring *ring = rx ? &adapter->rx_ring[q] : &adapter->tx_ring[q];
+		struct napi_struct *napi = &adapter->al_napi[i].napi;
+		bool stuck = ((rx ? mask_b : mask_c) & BIT(q)) &&
+			     !test_bit(NAPI_STATE_SCHED, &napi->state);
+
+		if (!stuck) {
+			ring->stuck_ticks = 0;
+			continue;
+		}
+		if (++ring->stuck_ticks < AL_ETH_STUCK_VECTOR_TICKS)
+			continue;
+
+		ring->stuck_ticks = 0;
+		ring->vector_stalls++;
+		netdev_warn(adapter->netdev, "%s queue %d: vector masked with no poll pending, polling to recover (stall %u)\n",
+			    rx ? "rx" : "tx", q, ring->vector_stalls);
+		napi_schedule(napi);
+	}
+}
+
 static void al_eth_rx_watchdog(struct timer_list *t)
 {
 	struct al_eth_adapter *adapter = timer_container_of(adapter, t, rx_watchdog);
@@ -3803,6 +3860,7 @@ static void al_eth_rx_watchdog(struct timer_list *t)
 		return;
 
 	al_eth_check_for_empty_rx_ring(adapter);
+	al_eth_check_for_stuck_vectors(adapter);
 	mod_timer(&adapter->rx_watchdog,
 		  round_jiffies(jiffies + AL_ETH_RX_WATCHDOG_PERIOD));
 }

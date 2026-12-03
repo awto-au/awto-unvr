@@ -87,6 +87,40 @@ def test_empty_rx_ring_watchdog_is_wired():
     assert up.index("adapter->up = true") < up.index("mod_timer(&adapter->rx_watchdog")
 
 
+# ---- #379: unmask is ordered after napi_complete ---------------------------------
+
+
+def test_unmask_after_napi_complete_has_a_write_barrier():
+    # relaxed MMIO is not ordered against the SCHED clear: an MSI-X on another CPU
+    # could see SCHED set, napi_schedule() no-ops, and the vector stays masked
+    for fn, ring in (
+        ("al_eth_tx_poll", "tx_ring"),
+        ("al_eth_rx_poll_finish", "rx_ring"),
+    ):
+        b = body(fn)
+        i = b.index("napi_complete(napi)")
+        u = b.index(f"al_reg_write32_relaxed({ring}->unmask_reg_offset")
+        assert "wmb();" in b[i:u], fn
+
+
+def test_mgmt_handler_drains_secondary_causes_to_zero_after_group_d():
+    b = body("al_eth_intr_msix_mgmt")
+    d = b.index("AL_INT_GROUP_D")
+    loop = b.index("for (i = 0; i < AL_ETH_MGMT_DRAIN_PASSES")
+    assert d < loop
+    drain = b[loop : b.index("err_a =")]
+    assert "AL_UDMA_IOFIC_LEVEL_SECONDARY" in drain and "if (!a && !b)" in drain
+    assert b.rindex("al_udma_iofic_unmask(") > loop
+
+
+def test_stuck_vector_watchdog_is_wired():
+    b = body("al_eth_check_for_stuck_vectors")
+    assert "al_iofic_read_mask(" in b and "NAPI_STATE_SCHED" in b
+    assert "ring->stuck_ticks < AL_ETH_STUCK_VECTOR_TICKS" in b
+    assert "napi_schedule(napi)" in b
+    assert "al_eth_check_for_stuck_vectors(adapter)" in body("al_eth_rx_watchdog")
+
+
 # ---- #299: probe -----------------------------------------------------------------
 
 
