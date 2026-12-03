@@ -67,6 +67,12 @@ PRIMITIVES: dict[str, str] = {
     "al_popcount": "#define al_popcount(x) 0",
     "al_get_cpu_id": "#define al_get_cpu_id() 0",
     "al_get_cluster_id": "#define al_get_cluster_id() 0",
+    "pr_err": "#define pr_err(...)",
+    "pr_warn": "#define pr_warn(...)",
+    "pr_info": "#define pr_info(...)",
+    "pr_debug": "#define pr_debug(...)",
+    "fallthrough": "#define fallthrough",
+    "__must_check": "#define __must_check",
 }
 
 

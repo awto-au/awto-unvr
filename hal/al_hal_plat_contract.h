@@ -274,4 +274,31 @@
 #error "plat_services must define al_get_cluster_id()"
 #endif
 
+/*
+ * ---------------------------------------------------------------------------
+ * 9. Linux idioms the shared HAL uses directly, outside the al_* namespace.
+ *    Linux and U-Boot inherit them from their headers; UEFI and the ddrtrain
+ *    stage define them in the shim. A missing one fails here, not at a later
+ *    HAL file.
+ * ---------------------------------------------------------------------------
+ */
+#if !defined(pr_err)
+#error "plat_services must define pr_err(fmt, ...)"
+#endif
+#if !defined(pr_warn)
+#error "plat_services must define pr_warn(fmt, ...)"
+#endif
+#if !defined(pr_info)
+#error "plat_services must define pr_info(fmt, ...)"
+#endif
+#if !defined(pr_debug)
+#error "plat_services must define pr_debug(fmt, ...)"
+#endif
+#if !defined(fallthrough)
+#error "plat_services must define fallthrough"
+#endif
+#if !defined(__must_check)
+#error "plat_services must define __must_check"
+#endif
+
 #endif /* __AL_HAL_PLAT_CONTRACT_H__ */
