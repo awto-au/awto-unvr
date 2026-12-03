@@ -149,6 +149,11 @@ static inline void al_smp_write_data_memory_barrier(void)
 #endif
 
 /* Last: verifies this file defined every primitive the contract requires. */
+/* Linux idioms the shared HAL uses outside the contract (required by it).
+ * pr_* come from <log.h>; fallthrough/__must_check from <linux/compiler*.h>. */
+#include <log.h>
+#include <linux/compiler.h>
+
 #include "al_hal_plat_contract.h"
 
 #endif /* __PLAT_SERVICES_H__ */

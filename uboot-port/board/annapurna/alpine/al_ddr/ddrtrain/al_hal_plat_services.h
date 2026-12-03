@@ -111,6 +111,18 @@ static inline void al_smp_write_data_memory_barrier(void)
 #define al_get_cpu_id()		0
 #define al_get_cluster_id()	0
 
+/* Linux idioms the shared HAL uses outside the contract (required by it). */
+#define pr_err(...)	st_printf(__VA_ARGS__)
+#define pr_warn(...)	st_printf(__VA_ARGS__)
+#define pr_info(...)	st_printf(__VA_ARGS__)
+#define pr_debug(...)	do { } while (0)
+#ifndef fallthrough
+#define fallthrough	__attribute__((__fallthrough__))
+#endif
+#ifndef __must_check
+#define __must_check	__attribute__((warn_unused_result))
+#endif
+
 #include "al_hal_plat_contract.h"
 
 #endif /* __PLAT_SERVICES_H__ */

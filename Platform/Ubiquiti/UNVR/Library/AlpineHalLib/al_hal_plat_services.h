@@ -203,6 +203,10 @@ al_smp_write_data_memory_barrier (
 #define fallthrough  __attribute__ ((__fallthrough__))
 #endif
 
+#ifndef __must_check
+#define __must_check  __attribute__ ((warn_unused_result))
+#endif
+
 /* al_popcount: __builtin_popcount, not a MdePkg call - BaseLib has no
  * population-count primitive. */
 #define al_popcount(x)  ((int)__builtin_popcount ((unsigned int)(x)))
