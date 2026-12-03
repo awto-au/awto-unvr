@@ -87,6 +87,19 @@ def test_empty_rx_ring_watchdog_is_wired():
     assert up.index("adapter->up = true") < up.index("mod_timer(&adapter->rx_watchdog")
 
 
+# ---- #379: unmask is ordered after napi_complete ---------------------------------
+
+
+def test_unmask_after_napi_complete_has_a_write_barrier():
+    # relaxed MMIO is not ordered against the SCHED clear: an MSI-X on another CPU
+    # could see SCHED set, napi_schedule() no-ops, and the vector stays masked
+    for fn, ring in (("al_eth_tx_poll", "tx_ring"), ("al_eth_rx_poll_finish", "rx_ring")):
+        b = body(fn)
+        i = b.index("napi_complete(napi)")
+        u = b.index(f"al_reg_write32_relaxed({ring}->unmask_reg_offset")
+        assert "wmb();" in b[i:u], fn
+
+
 # ---- #299: probe -----------------------------------------------------------------
 
 

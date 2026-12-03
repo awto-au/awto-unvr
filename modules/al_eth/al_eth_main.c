@@ -3691,6 +3691,8 @@ al_eth_tx_poll(struct napi_struct *napi, int budget)
 
 	/* all work done, exit the polling mode */
 	napi_complete(napi);
+	/* SCHED must be visible as clear before the vector can fire again (#379) */
+	wmb();
 	al_reg_write32_relaxed(tx_ring->unmask_reg_offset, tx_ring->unmask_val);
 	return 0;
 }
@@ -3761,6 +3763,8 @@ al_eth_rx_poll_finish(struct al_eth_adapter *adapter, struct al_eth_ring *rx_rin
 		napi_complete(napi);
 		if (adapter->adaptive_intr_rate)
 			al_eth_update_intr_moderation(adapter, qid, AL_ETH_RX);
+		/* SCHED must be visible as clear before the vector can fire again (#379) */
+		wmb();
 		al_reg_write32_relaxed(rx_ring->unmask_reg_offset, rx_ring->unmask_val);
 	}
 }
