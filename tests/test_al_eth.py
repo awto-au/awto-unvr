@@ -100,6 +100,16 @@ def test_unmask_after_napi_complete_has_a_write_barrier():
         assert "wmb();" in b[i:u], fn
 
 
+def test_mgmt_handler_drains_secondary_causes_to_zero_after_group_d():
+    b = body("al_eth_intr_msix_mgmt")
+    d = b.index("AL_INT_GROUP_D")
+    loop = b.index("for (i = 0; i < AL_ETH_MGMT_DRAIN_PASSES")
+    assert d < loop
+    drain = b[loop : b.index("err_a =")]
+    assert "AL_UDMA_IOFIC_LEVEL_SECONDARY" in drain and "if (!a && !b)" in drain
+    assert b.rindex("al_udma_iofic_unmask(") > loop
+
+
 # ---- #299: probe -----------------------------------------------------------------
 
 

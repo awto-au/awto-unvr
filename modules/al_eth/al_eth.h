@@ -251,6 +251,8 @@ struct al_eth_ring {
  * look once a second; a ring empty on EMPTY_RX_REFILL looks in a row (3 s) gets
  * its NAPI scheduled so rx_poll refills it. Expiry action: kick + count. */
 #define AL_ETH_RX_WATCHDOG_PERIOD	HZ
+/* mgmt handler: max A/B drain passes; a cause storm must not pin the CPU in hardirq */
+#define AL_ETH_MGMT_DRAIN_PASSES	4
 #define AL_ETH_EMPTY_RX_REFILL		3
 
 #define AL_ETH_RX_RING_IDX_ADD(rx_ring, idx, n) (((idx) + (n)) & (AL_ETH_DEFAULT_RX_DESCS - 1))

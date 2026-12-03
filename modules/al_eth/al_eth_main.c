@@ -1426,16 +1426,30 @@ static irqreturn_t al_eth_intr_msix_mgmt(int irq, void *data)
 	struct al_eth_adapter *adapter = data;
 	struct unit_regs __iomem *regs_base = (struct unit_regs __iomem *)adapter->udma_base;
 	uint32_t cause_d, cause_a, cause_b, err_a, err_b, hints;
+	uint32_t a, b;
+	int i;
 
+	/* Group D latches the secondary summary on its rising edge only: clear D
+	 * first, then drain A and B until both read zero in one pass. A cause left
+	 * set keeps the summary high with no new edge, and the handler goes deaf
+	 * (#379). A cause landing after the zero pass is a fresh edge. */
 	cause_d = al_udma_iofic_read_and_clear_cause(regs_base,
 					   AL_UDMA_IOFIC_LEVEL_PRIMARY,
 					   AL_INT_GROUP_D);
-	cause_a = al_udma_iofic_read_and_clear_cause(regs_base,
+	cause_a = 0;
+	cause_b = 0;
+	for (i = 0; i < AL_ETH_MGMT_DRAIN_PASSES; i++) {
+		a = al_udma_iofic_read_and_clear_cause(regs_base,
 					   AL_UDMA_IOFIC_LEVEL_SECONDARY,
 					   AL_INT_GROUP_A);
-	cause_b = al_udma_iofic_read_and_clear_cause(regs_base,
+		b = al_udma_iofic_read_and_clear_cause(regs_base,
 					   AL_UDMA_IOFIC_LEVEL_SECONDARY,
 					   AL_INT_GROUP_B);
+		if (!a && !b)
+			break;
+		cause_a |= a;
+		cause_b |= b;
+	}
 
 	err_a = cause_a & AL_UDMA_IOFIC_2ND_GROUP_A_ERROR_INTS;
 	err_b = cause_b & AL_UDMA_IOFIC_2ND_GROUP_B_ERROR_INTS;
