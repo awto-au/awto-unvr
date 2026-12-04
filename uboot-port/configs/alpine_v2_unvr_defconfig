@@ -160,12 +160,13 @@ CONFIG_CMD_SYSBOOT=y
 CONFIG_CMD_BOOTMENU=y
 CONFIG_MENU=y
 # boot the gzip uImage off the SSD: bootm + legacy image + gzip; decompress
-# buffer must exceed the ~57 MB uncompressed arm64 Image (64 MB here).
+# buffer must exceed the uncompressed arm64 Image. 96 MB: decompress at
+# 0x08000000, DTB at 0x0f000000 -> 112 MB is the ceiling. KASAN image: #394.
 CONFIG_CMD_BOOTM=y
 CONFIG_CMD_BOOTI=y
 CONFIG_LEGACY_IMAGE_FORMAT=y
 CONFIG_GZIP=y
-CONFIG_SYS_BOOTM_LEN=0x4000000
+CONFIG_SYS_BOOTM_LEN=0x6000000
 # --- I2C + GPIO: power the SATA bays (PCA9575 @0x21 hog) before AHCI scan ---
 CONFIG_CLK=y
 CONFIG_DM_I2C=y
