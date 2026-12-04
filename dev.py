@@ -54,18 +54,14 @@ LOG = LOGS / "dev.log"
 CONSOLE_BAUD = int(
     os.environ.get("UNVR_CONSOLE_BAUD", "115200")
 )  # override for baud tests (e.g. 1000000)
-# The UNVR console is the CP2102 (Silicon Labs, 3.3 V logic — what the UNVR UART
-# wants). Match it ONLY by its stable by-id path.
-# Do NOT fall back to bare /dev/ttyUSB<N>: those numbers are assigned in USB
-# enumeration order and silently point at whatever adapter happens to be there -
-# on this host that was an unrelated PL2303 (often 5 V, wrong for the UNVR UART).
-# If the CP2102 is absent, _console_port() returns None and the caller errors
-# clearly ("CP2102 not connected") instead of driving the wrong device.
+# Console = the CH340 on host USB port 8.1.1, matched by by-path (physical port).
+# Never by-id (all CH340s share one name, it follows the last plug, #394) and
+# never bare /dev/ttyUSB<N>. Port 8.4 is another board's (ST1008F) console.
 # Override the path with UNVR_CONSOLE_PORT for a one-off different adapter.
 CONSOLE_PORTS = [
     os.environ.get(
         "UNVR_CONSOLE_PORT",
-        "/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0",
+        "/dev/serial/by-path/pci-0000:00:14.0-usb-0:8.1.1:1.0-port0",
     ),
 ]
 CONSOLE_SOCK = _console.SOCK

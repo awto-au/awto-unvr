@@ -61,7 +61,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _repo import make_log
 
-DEV = "/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0"
+DEV = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:8.1.1:1.0-port0"  # same as dev.py
 BREAK_HOLD_S = 0.25  # see module docstring for reasoning
 
 # Python's termios module doesn't expose these (only TCSBRK, a different,
