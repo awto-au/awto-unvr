@@ -59,6 +59,30 @@ def wait_for(s: socket.socket, needle: bytes, *, what: str, limit_s: float) -> b
     return False
 
 
+def cmd(s: socket.socket, line: str, *, limit_s: float = 1.0) -> bytes:
+    """Send one line, return output up to the next stock prompt.
+
+    Stock drops input chars sent back-to-back (115200 8N1, no flow control);
+    one command per prompt keeps each line intact. limit_s: a setenv echo is
+    ~100 chars = ~9 ms on the wire, so 1 s is >100x; expiry = box wedged.
+    """
+    send(s, line)
+    buf = b""
+    end = time.monotonic() + limit_s
+    while time.monotonic() < end:
+        try:
+            chunk = s.recv(4096)
+        except TimeoutError:
+            continue
+        if not chunk:
+            break
+        buf += chunk
+        if buf.rstrip().endswith(PROMPT + b">") or buf.endswith(PROMPT + b"> "):
+            return buf
+    log(f"no prompt within {limit_s:.0f}s after {line[:40]!r}")
+    return buf
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -145,10 +169,19 @@ def main() -> int:
     log("U-Boot prompt reached - firing netboot sequence")
 
     # --- Phase 2: netboot, back-to-back on the same session ---
-    send(s, "version")  # absorbs trailing ESC noise
-    send(s, f"setenv ipaddr {a.ip}")
-    send(s, f"setenv serverip {a.server}")
-    send(s, f"setenv bootargs '{bootargs}'")
+    cmd(s, "version")  # absorbs trailing ESC noise
+    cmd(s, f"setenv ipaddr {a.ip}")
+    cmd(s, f"setenv serverip {a.server}")
+    # Build bootargs from short appends: a long line loses chars and an open
+    # quote swallows the next command.
+    cmd(s, "setenv bootargs")
+    for tok in bootargs.split():
+        cmd(s, f"setenv bootargs ${{bootargs}} {tok}")
+    got = cmd(s, "printenv bootargs").decode(errors="replace")
+    if f"bootargs={bootargs}" not in got.replace("\r", ""):
+        log(f"bootargs mismatch, refusing to boot; stock has: {got!r}")
+        return 4
+    log("bootargs verified in stock env")
 
     # tftp keeps U-Boot busy => watchdog stays fed. ~18MB at ~2.5MB/s ~= 8s;
     # 40s limit = 5x margin. DTB is ~15KB: sub-second, 15s limit is generous.
