@@ -7,8 +7,8 @@
   ./dev.py flash-uboot-linux --go            # back up, erase, write, verify
 
 - Target = the mtd partition LABELLED awto-uboot, must be 1 MiB with 256 KiB erase blocks; refuses otherwise.
-- Refuses unless: CPU PLL at the strap 1700 MHz (#29: NAND writes failed at 2000), the image has a U-Boot banner,
-  fits the partition, and no erase block in the partition is bad.
+- Refuses unless: the image has a U-Boot banner, fits the partition, and no erase block in the partition is bad.
+- No CPU-clock condition: the 2000 MHz write failures were al_nand's FIFO bound (#320, fixed), not the clock (#29).
 - Backs up the current partition (box /root and tmp/flash-uboot-linux/) before erasing.
 - Verify: read back == image (rest 0xff), then nand-survey.py ecc: BCH parity matches the independent model.
 - A stock-U-Boot read problem cannot be seen from here: recovery = serial console (<Esc><Esc> at stock, netboot).
@@ -121,15 +121,6 @@ def main() -> int:
     )
     if not banner or len(img) > PART_SIZE:
         raise SystemExit("refused: no U-Boot banner or image larger than the partition")
-    s0 = box(
-        "python3 -c \"import mmap,os,struct;f=os.open('/dev/mem',os.O_RDONLY|os.O_SYNC);"
-        "m=mmap.mmap(f,4096,mmap.MAP_SHARED,mmap.PROT_READ,offset=0xfd860000);"
-        "print(hex(struct.unpack('<I',m[0xd00:0xd04])[0]&0x7fffffff))\""
-    )
-    if s0 != "0x1000021":
-        raise SystemExit(
-            f"refused: CPU PLL setup_0 {s0}, not the 1700 MHz strap value (./dev.py cpu-pll set 1700 --go)"
-        )
     mtd = find_mtd()
     rep = box(f"nanddump --bb=dumpbad -l {PART_SIZE} -f /dev/null {mtd} 2>&1")
     bad = next(
@@ -140,7 +131,7 @@ def main() -> int:
         ),
         "?",
     )
-    log(f"target {mtd} ({LABEL}); bad blocks: {bad}; CPU at 1700 MHz")
+    log(f"target {mtd} ({LABEL}); bad blocks: {bad}")
     if bad != "0":
         raise SystemExit("refused: bad block reported in the target partition")
     if not go:
