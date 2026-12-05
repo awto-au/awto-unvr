@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>woomera network</title>
+<style>body{font-family:system-ui,sans-serif;margin:16px}pre.mermaid{background:#fff}</style>
+</head><body>
+<h3>woomera network and control paths</h3>
+<pre class="mermaid">
+flowchart LR
+  subgraph WS["workstation selwyn"]
+    e7["enp7s0f0 .31<br/>MAC 00:10:18:93:bc:a0"]
+    e8["enp8s0 .30 10G fibre<br/>MAC 00:02:c9:56:ff:e2"]
+    e5["enp5s0 .33 / wlp4s0 .122"]
+    tio["tio console socket"]
+    srv["tftpd :69, iperf3 :5701"]
+  end
+
+  LAN["main LAN switch<br/>gw .254"]
+
+  subgraph SW2["sw2 ST1008F .56 - flat bridge, VLAN 1 untagged"]
+    l1["lan1 uplink"]
+    l8["lan8"]
+    l4["lan4 1G"]
+    l6["lan6 10G"]
+  end
+
+  subgraph WM["woomera UNVR"]
+    n1["enp0s1 1G .40<br/>MAC ...a8:11"]
+    n2["enp0s2 10G .41<br/>MAC ...a8:12<br/>FS SFP-10GSR-85 SR"]
+    uart["UART 115200"]
+    hub["USB hub"] --> xhci["ASMedia xHCI<br/>PCIe ext0"] --> ssd["USB SSD<br/>/boot/awto/usb"]
+  end
+
+  PWR["Sonoff so-th-1<br/>mains"]
+
+  e7 --- LAN
+  e5 --- LAN
+  LAN --- l1
+  e8 === l8
+  l4 --- n1
+  l6 === n2
+  tio -. "CH340, USB port 8.1.1" .-> uart
+  PWR -. "mains" .-> WM
+</pre>
+<ul>
+  <li>Paths .31 to woomera: enp7s0f0 → main LAN → sw2 lan1 → lan4 / lan6.</li>
+  <li>Path .30 to woomera: enp8s0 → sw2 lan8 → lan4 / lan6 (direct, 10G).</li>
+  <li>Host arp_ignore=0 on all NICs: sw2's ARP table maps both .30 and .31 to the enp8s0 MAC. Woomera has strict ARP and per-NIC routes (#170).</li>
+  <li>The USB hub is required: without it stock reports PCIE_0 no link (#394).</li>
+  <li>sw2 is a test unit and may reboot for flashes; ping the switch agent before throughput tests (#190).</li>
+</ul>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad:true});
+</script>
+</body></html>
