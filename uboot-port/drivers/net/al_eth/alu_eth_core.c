@@ -362,6 +362,9 @@ int alu_eth_core_init(struct udevice *dev, struct alu_eth_priv *priv)
 		return rc;
 	}
 
+	/* From here a failed start() leaves a live engine; stop() must still run. */
+	priv->engine_up = true;
+
 	al_eth_regdump(&priv->adapter, "after_adapter_init");
 	/* adapter_init resets SMCC to 0, so snoop/ROB come after it. Error
 	 * tracking stays on: it is the only latch for a failed M2S read. */
@@ -441,9 +444,16 @@ int alu_eth_start_result(struct udevice *dev, int rc)
 {
 	const char *rotate = env_get("ethrotate");
 
-	if (!rc)
+	if (!rc) {
 		alu_eth_failed[0] = '\0';
-	else if (!rotate || strcmp(rotate, "no"))
+		return rc;
+	}
+
+	/* eth_init() never calls stop() for a start() that failed, so quiesce
+	 * the engine here or the next start() meets a live UDMA (#254). */
+	alu_eth_core_stop(dev);
+
+	if (!rotate || strcmp(rotate, "no"))
 		strlcpy(alu_eth_failed, dev->name, sizeof(alu_eth_failed));
 	return rc;
 }
@@ -584,7 +594,9 @@ void alu_eth_core_stop(struct udevice *dev)
 	struct alu_eth_priv *priv = dev_get_priv(dev);
 	int rc;
 
-	if (!priv->started)
+	/* Not `started`: a start() that failed after adapter_init (no link, PHY
+	 * error, MAC start) left the engine and MAC running (#254). */
+	if (!priv->engine_up)
 		return;
 
 	rc = al_eth_mac_stop(&priv->adapter);
@@ -606,6 +618,7 @@ void alu_eth_core_stop(struct udevice *dev)
 	if (rc)
 		dev_err(dev, "al_eth_adapter_stop failed: %d\n", rc);
 
+	priv->engine_up = false;
 	priv->started = false;
 }
 

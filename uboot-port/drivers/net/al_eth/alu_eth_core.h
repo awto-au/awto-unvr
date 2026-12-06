@@ -50,7 +50,8 @@ struct alu_eth_priv {
 	 * change the only path currently proven on hardware. */
 	bool				want_flr;
 	bool				regdumped;	/* one regdump per start (#253) */
-	bool				started;
+	bool				started;	/* start() fully succeeded */
+	bool				engine_up;	/* UDMA/MAC live: stop() must tear down */
 	char				name[16];
 };
 
