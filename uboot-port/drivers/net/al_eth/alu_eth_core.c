@@ -102,6 +102,16 @@ void alu_eth_dump_tx(struct alu_eth_priv *priv, const char *tag)
 		       tag, readl(m + 0x408), readl(m + 0x440), readl(m + 0x924),
 		       readl(e + 0xc1c), readl(e + 0xc20));
 	}
+	/* EC TX packet counters (#253): tpe_in 0 = frame never entered the EC;
+	 * tpe_in > 0 with tfw_out 0 = stuck in the TX path before the MAC. */
+	{
+		struct al_eth_ec_stats es;
+
+		if (!al_eth_ec_stats_get(&priv->adapter, &es))
+			printf("alu_eth[%s]: ec tx pkts tpe_in=%u tpe_out=%u tpm=%u tfw_in=%u tfw_out=%u\n",
+			       tag, es.tpe_in_tx_pkt, es.tpe_out_tx_pkt,
+			       es.tpm_tx_pkt, es.tfw_in_tx_pkt, es.tfw_out_tx_pkt);
+	}
 }
 
 /* Unit-adapter AXI-master READ error attributes. addr_to = never routed to a
