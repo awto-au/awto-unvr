@@ -23,10 +23,8 @@
  *     MAC. The vendor LM could do 1G; re-adding it needs mac_config to switch
  *     al_eth_mac_config()/SerDes mode live, which is untested on this board.
  *     #127.
- *   - passive DAC: sfp.c reports 10GBASE-R for both optic and direct-attach,
- *     so the DA-specific SerDes tables + rx_equal sweep are not selectable.
- *     The fitted module is an FS SFP-10GSR-85 (10GBASE-SR, 850nm), confirmed
- *     via its sfp.c-reported EEPROM string. #128.
+ *   - passive DAC: DA TX/RX tables are selected from the module connector
+ *     (#237); the DA rx_equal sweep is not ported. #128.
  */
 
 #include <linux/kconfig.h>
@@ -36,6 +34,7 @@
 #include <linux/pci.h>
 #include <linux/phylink.h>
 #include <linux/property.h>
+#include <linux/sfp.h>
 
 #include "al_hal_eth.h"
 #include "al_init_eth_lm.h"
@@ -87,6 +86,13 @@ static struct phylink *al_eth_pl(struct al_eth_adapter *adapter)
 	return adapter->plink ? adapter->plink->phylink : NULL;
 }
 
+static bool al_eth_module_is_dac(struct al_eth_adapter *adapter)
+{
+	struct sfp_bus *bus = adapter->netdev->sfp_bus;
+
+	return bus && sfp_get_module_caps(bus)->port == PORT_DA;
+}
+
 /*************************** phylink_pcs ops *********************************/
 
 /*
@@ -111,10 +117,12 @@ static void al_eth_pcs_pre_config(struct phylink_pcs *pcs,
 
 	al_udelay(AL_ETH_SERDES_MODE_SETTLE_US);
 
-	/* Selects the optic TX/RX tables in al_init_eth_lm.c. Dirty flags force
-	 * re-application after a mode set has reset the lane. */
+	/* Media from the module's connector (SFF-8472 byte 2, parsed by sfp-bus):
+	 * copper pigtail = DAC, else optic. No module -> optic tables (#237).
+	 * Dirty flags force re-application after a mode set reset the lane. */
 	spin_lock(&adapter->lm_context.lock);
-	adapter->lm_context.mode = AL_ETH_LM_MODE_10G_OPTIC;
+	adapter->lm_context.mode = al_eth_module_is_dac(adapter) ?
+				   AL_ETH_LM_MODE_10G_DA : AL_ETH_LM_MODE_10G_OPTIC;
 	adapter->lm_context.tx_param_dirty = 1;
 	adapter->lm_context.rx_param_dirty = 1;
 	spin_unlock(&adapter->lm_context.lock);
