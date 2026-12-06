@@ -423,6 +423,9 @@ def configure():
             # attached to the target box. Confirmed live 2026-09-03: both dock
             # ethernet devices enumerated on USB but had no driver at all
             # ("modprobe: FATAL: Module r8152 not found"), so no interfaces.
+            # loop: bench-all --ssm backs dm-crypt with a loop device
+            "--module",
+            "BLK_DEV_LOOP",
             "--module",
             "USB_USBNET",
             "--module",
