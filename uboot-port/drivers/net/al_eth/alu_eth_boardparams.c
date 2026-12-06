@@ -313,21 +313,65 @@ static int bp_store(int port, void __iomem *mac,
 
 /* ---- seed / write ------------------------------------------------------- */
 
-int alu_eth_bp_seed(int port, void __iomem *mac_regs)
+/* Field-level check of what is already in the scratchpad against the DT-derived
+ * params (#221). Returns 0 if usable as-is; else prints each failing field
+ * (found vs expected) and returns -EINVAL. -ENOENT = reg1 reads 0 (absent). */
+static int bp_validate(int port, const struct al_eth_board_params *cur,
+		       const struct al_eth_board_params *want)
 {
-	struct al_eth_board_params p;
-	u32 before[3], after[3];
-	int rc;
+	int bad = 0;
 
-	if (!mac_regs)
-		return -ENODEV;
+#define BP_CHK(cond, fmt, ...) do { \
+		if (cond) { \
+			printf("alu_eth: port %d board params: " fmt "\n", port, \
+			       ##__VA_ARGS__); \
+			bad++; \
+		} \
+	} while (0)
 
-	rc = bp_from_dt(port, &p);
-	if (rc)
-		return rc;
+	BP_CHK(cur->media_type != want->media_type, "media_type %u, DT says %u",
+	       cur->media_type, want->media_type);
+	BP_CHK(cur->phy_exist != want->phy_exist, "phy_exist %s, DT says %s",
+	       yn(cur->phy_exist), yn(want->phy_exist));
+	BP_CHK(want->phy_exist && cur->phy_mdio_addr != want->phy_mdio_addr,
+	       "phy_mdio_addr %u, DT says %u", cur->phy_mdio_addr,
+	       want->phy_mdio_addr);
+	BP_CHK(cur->sfp_plus_module_exist != want->sfp_plus_module_exist,
+	       "sfp_plus_module_exist %s, DT says %s",
+	       yn(cur->sfp_plus_module_exist), yn(want->sfp_plus_module_exist));
+	if (want->media_type != AL_ETH_BOARD_MEDIA_TYPE_RGMII) {
+		BP_CHK(cur->serdes_grp != want->serdes_grp,
+		       "serdes_grp %u, DT says %u", cur->serdes_grp,
+		       want->serdes_grp);
+		BP_CHK(cur->serdes_lane != want->serdes_lane,
+		       "serdes_lane %u, DT says %u", cur->serdes_lane,
+		       want->serdes_lane);
+	}
+#undef BP_CHK
+	return bad ? -EINVAL : 0;
+}
 
-	bp_raw_read(mac_regs, before);
-	rc = bp_store(port, mac_regs, &p);
+/* Fields outside the validated set that differ from the DT; reported when the
+ * existing values are kept, so a DT edit that is not applied is visible. */
+static void bp_report_drift(int port, const struct al_eth_board_params *cur,
+			    const struct al_eth_board_params *want)
+{
+	if (cur->dac != want->dac || cur->dac_len != want->dac_len ||
+	    cur->autoneg_enable != want->autoneg_enable ||
+	    cur->kr_lt_enable != want->kr_lt_enable ||
+	    cur->kr_fec_enable != want->kr_fec_enable ||
+	    cur->ref_clk_freq != want->ref_clk_freq)
+		printf("alu_eth: port %d kept existing params; DT differs in dac/AN/LT/FEC/ref_clk (`serdes boardparams write %d` to apply)\n",
+		       port, port);
+}
+
+/* Write the DT-derived params unconditionally and verify reg1 took. */
+static int bp_write_dt(int port, void __iomem *mac_regs,
+		       struct al_eth_board_params *p)
+{
+	u32 after[3];
+	int rc = bp_store(port, mac_regs, p);
+
 	if (rc)
 		return rc;
 	bp_raw_read(mac_regs, after);
@@ -340,25 +384,71 @@ int alu_eth_bp_seed(int port, void __iomem *mac_regs)
 		return -EIO;
 	}
 
-	printf("alu_eth: port %d board params 0x%08x 0x%08x 0x%08x (media %u, %s)\n",
-	       port, after[0], after[1], after[2], p.media_type,
-	       alu_eth_media_name(p.media_type));
-
-	/* A chainload arrives with stock's values already in place; a difference
-	 * is the parity check for what we build from the DT. */
-	if ((before[0] || before[1] || before[2]) &&
-	    (before[0] != after[0] || before[1] != after[1] || before[2] != after[2]))
-		printf("alu_eth: port %d overwrote 0x%08x 0x%08x 0x%08x (was already set)\n",
-		       port, before[0], before[1], before[2]);
-
+	printf("alu_eth: port %d board params written 0x%08x 0x%08x 0x%08x (media %u, %s)\n",
+	       port, after[0], after[1], after[2], p->media_type,
+	       alu_eth_media_name(p->media_type));
 	return 0;
+}
+
+/* Inspect, dump, validate; write only if absent or invalid (#221). `force`
+ * is the explicit `serdes boardparams write`. */
+static int bp_seed(int port, void __iomem *mac_regs, bool force)
+{
+	struct al_eth_board_params p, cur;
+	u32 before[3];
+	int rc;
+
+	if (!mac_regs)
+		return -ENODEV;
+
+	rc = bp_from_dt(port, &p);
+	if (rc)
+		return rc;
+
+	bp_raw_read(mac_regs, before);
+	printf("alu_eth: port %d board params found 0x%08x 0x%08x 0x%08x\n", port,
+	       before[0], before[1], before[2]);
+
+	if (force) {
+		printf("alu_eth: port %d board params: forced write\n", port);
+		return bp_write_dt(port, mac_regs, &p);
+	}
+
+	memset(&cur, 0, sizeof(cur));
+	rc = al_eth_board_params_get(mac_regs, &cur);
+	if (rc == -ENOENT) {
+		printf("alu_eth: port %d board params absent (reg1 == 0): writing from DT\n",
+		       port);
+		return bp_write_dt(port, mac_regs, &p);
+	}
+	if (rc) {
+		printf("alu_eth: port %d board params unreadable (%d): writing from DT\n",
+		       port, rc);
+		return bp_write_dt(port, mac_regs, &p);
+	}
+
+	if (bp_validate(port, &cur, &p)) {
+		printf("alu_eth: port %d board params invalid (above): rewriting from DT\n",
+		       port);
+		return bp_write_dt(port, mac_regs, &p);
+	}
+
+	printf("alu_eth: port %d board params valid (media %u, %s): kept, not written\n",
+	       port, cur.media_type, alu_eth_media_name(cur.media_type));
+	bp_report_drift(port, &cur, &p);
+	return 0;
+}
+
+int alu_eth_bp_seed(int port, void __iomem *mac_regs)
+{
+	return bp_seed(port, mac_regs, false);
 }
 
 int alu_eth_bp_write(int port)
 {
 	void __iomem *mac = bp_mac_regs(port);
 
-	return mac ? alu_eth_bp_seed(port, mac) : -ENODEV;
+	return mac ? bp_seed(port, mac, true) : -ENODEV;
 }
 
 /* ---- dump / edit -------------------------------------------------------- */
