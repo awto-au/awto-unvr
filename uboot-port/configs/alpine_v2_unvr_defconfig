@@ -39,7 +39,7 @@ CONFIG_BOOTARGS="console=ttyS0,115200 root=PARTUUID=dcdc291e-9956-48cd-9d7c-4821
 # Reads only - never a filesystem write (#347). Set from Linux: ./dev.py boot-next.
 # The saved env overrides this (#229): ./dev.py boot-next sync-bootcmd writes this exact string.
 CONFIG_USE_BOOTCOMMAND=y
-CONFIG_BOOTCOMMAND="if itest.l *0x10000000 == 0xb0075709; then echo == CANARY set - staying in U-Boot ==; else setenv bootsel ${bootdefault}; if env exists bootonce; then setenv bootsel ${bootonce}; setenv bootonce; saveenv; fi; scsi scan; setenv bdev scsi; if test x${bootsel} = xusb; then usb start; setenv bdev usb; fi; if env exists bootsel && test ${bootsel} != fedora; then echo == boot profile ${bootsel} on ${bdev} ==; for d in 0 1 2 3; do if ext4load ${bdev} ${d}:2 0x0f000000 /boot/awto/${bootsel}/uEnv.txt && env import -t 0x0f000000 ${filesize} bootargs_alt && ext4load ${bdev} ${d}:2 0x02000000 /boot/awto/${bootsel}/uImage && ext4load ${bdev} ${d}:2 0x0f000000 /boot/awto/${bootsel}/unvr.dtb && ext4load ${bdev} ${d}:2 0x20000000 /boot/awto/${bootsel}/initrd; then setenv bootargs_fedora ${bootargs}; setenv bootargs ${bootargs_alt}; echo == booting ${bootsel} from ${bdev} ${d}:2 ==; bootm 0x02000000 0x20000000:${filesize} 0x0f000000; setenv bootargs ${bootargs_fedora}; fi; done; echo == ${bootsel} did not boot - falling back to /boot/uImage ==; fi; for d in 0 1 2 3; do if ext4load scsi ${d}:2 0x02000000 /boot/uImage && ext4load scsi ${d}:2 0x04078000 /boot/unvr.dtb; then echo == booting from scsi ${d}:2 ==; bootm 0x02000000 - 0x04078000; fi; done; echo == no /boot/uImage found on any scsi device ==; fi"
+CONFIG_BOOTCOMMAND="if itest.l *0x10000000 == 0xb0075709; then echo == CANARY set - staying in U-Boot ==; else setenv bootsel ${bootdefault}; if env exists bootonce; then setenv bootsel ${bootonce}; setenv bootonce; saveenv; fi; scsi scan; setenv bdev scsi; if test x${bootsel} = xusb; then usb start; setenv bdev usb; fi; if env exists bootsel && test ${bootsel} != fedora; then echo == boot profile ${bootsel} on ${bdev} ==; for d in 0 1 2 3; do if ext4load ${bdev} ${d}:2 0x0f000000 /boot/awto/${bootsel}/uEnv.txt && env import -t 0x0f000000 ${filesize} bootargs_alt && ext4load ${bdev} ${d}:2 0x02000000 /boot/awto/${bootsel}/uImage && ext4load ${bdev} ${d}:2 0x1a000000 /boot/awto/${bootsel}/unvr.dtb && ext4load ${bdev} ${d}:2 0x20000000 /boot/awto/${bootsel}/initrd; then setenv bootargs_fedora ${bootargs}; setenv bootargs ${bootargs_alt}; echo == booting ${bootsel} from ${bdev} ${d}:2 ==; bootm 0x02000000 0x20000000:${filesize} 0x1a000000; setenv bootargs ${bootargs_fedora}; fi; done; echo == ${bootsel} did not boot - falling back to /boot/uImage ==; fi; for d in 0 1 2 3; do if ext4load scsi ${d}:2 0x02000000 /boot/uImage && ext4load scsi ${d}:2 0x04078000 /boot/unvr.dtb; then echo == booting from scsi ${d}:2 ==; bootm 0x02000000 - 0x04078000; fi; done; echo == no /boot/uImage found on any scsi device ==; fi"
 # CCU coherency fixup (#97) needs ft_board_setup() to run at bootm FDT-prep.
 CONFIG_OF_BOARD_SETUP=y
 CONFIG_OF_CONTROL=y
@@ -160,13 +160,14 @@ CONFIG_CMD_SYSBOOT=y
 CONFIG_CMD_BOOTMENU=y
 CONFIG_MENU=y
 # boot the gzip uImage off the SSD: bootm + legacy image + gzip; decompress
-# buffer must exceed the uncompressed arm64 Image. 96 MB: decompress at
-# 0x08000000, DTB at 0x0f000000 -> 112 MB is the ceiling. KASAN image: #394.
+# buffer must exceed the uncompressed arm64 Image. 176 MB: decompress at
+# 0x08000000 (ends 0x13000000), boot-profile DTB at 0x1a000000, initrd 0x20000000.
+# KASAN Image is 162 MB uncompressed: #394.
 CONFIG_CMD_BOOTM=y
 CONFIG_CMD_BOOTI=y
 CONFIG_LEGACY_IMAGE_FORMAT=y
 CONFIG_GZIP=y
-CONFIG_SYS_BOOTM_LEN=0x6000000
+CONFIG_SYS_BOOTM_LEN=0xb000000
 # --- I2C + GPIO: power the SATA bays (PCA9575 @0x21 hog) before AHCI scan ---
 CONFIG_CLK=y
 CONFIG_DM_I2C=y
