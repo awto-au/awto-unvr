@@ -142,11 +142,15 @@ static int al_eth_pcs_config(struct phylink_pcs *pcs, unsigned int neg_mode,
 	if (!adapter->serdes_obj)
 		return -ENODEV;
 
+	/* Group lock: lane params + KR PCS window are shared state (#310). */
+	alpine_serdes_eth_group_lock(adapter->serdes_grp);
+
 	/* The lane's electrical tuning. Honours the serdes_[tr]x_* sysfs
 	 * overrides when set, else the 10G-optic static tables. This is the
 	 * code path under investigation for the TX side (#111). */
 	al_eth_serdes_static_tx_params_set(&adapter->lm_context);
 	al_eth_serdes_static_rx_params_set(&adapter->lm_context);
+	alpine_serdes_eth_group_unlock(adapter->serdes_grp);
 
 	/* 10GBASE-R has no in-band AN to restart */
 	return 0;
@@ -161,6 +165,9 @@ static void al_eth_pcs_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
 	state->link = false;
 	state->an_complete = false;
 
+	/* KR PCS addr/data pair must not interleave with mac_config (#310). */
+	alpine_serdes_eth_group_lock(adapter->serdes_grp);
+
 	/* Clear the latched fault bits before reading, so a fault from a
 	 * previous module/cable state cannot pin the link down for good. The
 	 * vendor LM cached this in lm_context->link_state and needed a full
@@ -173,8 +180,11 @@ static void al_eth_pcs_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
 					      adapter->netdev->name, rc);
 	}
 
-	if (al_eth_link_status_get(&adapter->hal_adapter, &status))
+	if (al_eth_link_status_get(&adapter->hal_adapter, &status)) {
+		alpine_serdes_eth_group_unlock(adapter->serdes_grp);
 		return;
+	}
+	alpine_serdes_eth_group_unlock(adapter->serdes_grp);
 
 	/*
 	 * Accumulate the Clause 49 counters that read fetched. They are

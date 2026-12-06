@@ -1265,6 +1265,19 @@ static int al_eth_hw_init_adapter(struct al_eth_adapter *adapter)
 	return rc;
 }
 
+/* Serialise the KR PCS addr/data pair with the phylink poll (#310). RGMII has no SerDes group. */
+static void al_eth_pcs_lock(struct al_eth_adapter *adapter)
+{
+	if (adapter->mac_mode != AL_ETH_MAC_MODE_RGMII)
+		alpine_serdes_eth_group_lock(adapter->serdes_grp);
+}
+
+static void al_eth_pcs_unlock(struct al_eth_adapter *adapter)
+{
+	if (adapter->mac_mode != AL_ETH_MAC_MODE_RGMII)
+		alpine_serdes_eth_group_unlock(adapter->serdes_grp);
+}
+
 static int al_eth_hw_init(struct al_eth_adapter *adapter)
 {
 	int rc;
@@ -1282,7 +1295,9 @@ static int al_eth_hw_init(struct al_eth_adapter *adapter)
 	if (!IS_NIC(adapter->board_type)) {
 		netdev_dbg(adapter->netdev, "mac config\n");
 
+		al_eth_pcs_lock(adapter);
 		rc = al_eth_mac_config(&adapter->hal_adapter, adapter->mac_mode);
+		al_eth_pcs_unlock(adapter);
 		if (rc < 0) {
 			netdev_err(adapter->netdev, "%s failed to configure mac! (rc %d)\n",
 				   __func__, rc);
@@ -4215,9 +4230,15 @@ static int al_set_features(struct net_device *dev,
 	struct al_eth_adapter *adapter = netdev_priv(dev);
 
 	/* MAC/PCS loopback, for NIC-only throughput tests with no link partner. */
-	if ((dev->features ^ features) & NETIF_F_LOOPBACK)
-		return al_eth_mac_loopback_config(&adapter->hal_adapter,
-						  !!(features & NETIF_F_LOOPBACK));
+	if ((dev->features ^ features) & NETIF_F_LOOPBACK) {
+		int rc;
+
+		al_eth_pcs_lock(adapter);
+		rc = al_eth_mac_loopback_config(&adapter->hal_adapter,
+						!!(features & NETIF_F_LOOPBACK));
+		al_eth_pcs_unlock(adapter);
+		return rc;
+	}
 	return 0;
 }
 
