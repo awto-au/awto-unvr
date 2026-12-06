@@ -241,6 +241,8 @@ int al_serdes_10g_tx_params_get(unsigned int lane, unsigned int *override,
 	struct al_serdes_grp_obj obj;
 	int rc;
 
+	if (lane >= AL_SRDS_NUM_LANES)	/* lane comes from DT; it is a reg page */
+		return -EINVAL;
 	rc = al_serdes_obj_get(&obj, NULL);
 	if (rc)
 		return rc;
@@ -267,6 +269,8 @@ int al_serdes_10g_lane_status_get(unsigned int lane, unsigned int *sig_det,
 	u8 rxdet;
 	int rc;
 
+	if (lane >= AL_SRDS_NUM_LANES)
+		return -EINVAL;
 	rc = al_serdes_obj_get(&obj, &grp);
 	if (rc)
 		return rc;

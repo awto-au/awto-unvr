@@ -48,9 +48,10 @@ int al_serdes_handle_grp_init(
 	enum al_serdes_group		grp,
 	struct al_serdes_grp_obj	*obj)
 {
-	handle_init[grp](serdes_regs_base, obj);
+	if (grp >= AL_SRDS_NUM_GROUPS)
+		return -EINVAL;
 
-	return 0;
+	return handle_init[grp](serdes_regs_base, obj);
 }
 
 void  al_serdes_temperature_get_cb_set(struct al_serdes_grp_obj *obj,

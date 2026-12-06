@@ -117,14 +117,12 @@ int alpine_serdes_eth_mode_set(
 	u32				group,
 	enum alpine_serdes_eth_mode	mode)
 {
-	struct alpine_serdes_eth_group_mode *group_mode =
-		&alpine_serdes_eth_group_mode[group];
+	struct alpine_serdes_eth_group_mode *group_mode;
 
-	if (!serdes_base)
+	if (!serdes_base || group >= AL_SRDS_NUM_GROUPS)
 		return -EINVAL;
 
-	if (group >= AL_SRDS_NUM_GROUPS)
-		return -EINVAL;
+	group_mode = &alpine_serdes_eth_group_mode[group];
 
 	mutex_lock(&group_mode->lock);
 
@@ -147,31 +145,32 @@ int alpine_serdes_eth_mode_set(
 
 void alpine_serdes_eth_group_lock(u32 group)
 {
-	struct alpine_serdes_eth_group_mode *group_mode =
-		&alpine_serdes_eth_group_mode[group];
+	if (WARN_ON(group >= AL_SRDS_NUM_GROUPS))
+		return;
 
-	mutex_lock(&group_mode->lock);
+	mutex_lock(&alpine_serdes_eth_group_mode[group].lock);
 }
 
 int alpine_serdes_eth_group_trylock(u32 group)
 {
-	struct alpine_serdes_eth_group_mode *group_mode =
-		&alpine_serdes_eth_group_mode[group];
+	if (WARN_ON(group >= AL_SRDS_NUM_GROUPS))
+		return 0;
 
-	return mutex_trylock(&group_mode->lock);
+	return mutex_trylock(&alpine_serdes_eth_group_mode[group].lock);
 }
 
 void alpine_serdes_eth_group_unlock(u32 group)
 {
-	struct alpine_serdes_eth_group_mode *group_mode =
-		&alpine_serdes_eth_group_mode[group];
+	if (WARN_ON(group >= AL_SRDS_NUM_GROUPS))
+		return;
 
-	mutex_unlock(&group_mode->lock);
+	mutex_unlock(&alpine_serdes_eth_group_mode[group].lock);
 }
 
 struct al_serdes_grp_obj *alpine_serdes_grp_obj_get(u32 group)
 {
-	if (group >= AL_SRDS_NUM_GROUPS)
+	/* No DT base: the objs hold ops with a NULL regs_base, never hand them out. */
+	if (group >= AL_SRDS_NUM_GROUPS || !serdes_base)
 		return NULL;
 
 	return &serdes_grp_obj[group];
