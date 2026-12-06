@@ -591,20 +591,20 @@ void alu_eth_core_stop(struct udevice *dev)
 	if (rc)
 		dev_err(dev, "al_eth_mac_stop failed: %d\n", rc);
 
-	udelay(10);	/* let the MAC FIFO (~10KB) drain into memory */
+	udelay(100);	/* Linux al_eth_hw_stop(): MAC FIFO (~10KB) drains to memory */
+
+	/* Order is Linux's al_eth_hw_stop(): queue reset (stops prefetch and
+	 * scheduler, zeroes crhp/dcp) BEFORE the UDMA DISABLE. DISABLE waits for
+	 * IDLE and a queue still prefetching reads busy (m2s.state 0x1000), so
+	 * DISABLE-first timed out with -110 and left the engine live (#254). */
+	if (priv->tx_q && priv->tx_q->q_regs && al_udma_q_reset(priv->tx_q))
+		dev_err(dev, "tx queue reset failed\n");
+	if (priv->rx_q && priv->rx_q->q_regs && al_udma_q_reset(priv->rx_q))
+		dev_err(dev, "rx queue reset failed\n");
 
 	rc = al_eth_adapter_stop(&priv->adapter);
 	if (rc)
 		dev_err(dev, "al_eth_adapter_stop failed: %d\n", rc);
-
-	/* Reset both queues so the next start() sees crhp/dcp at 0, matching
-	 * the software indices queue_config() resets. Without it a second start
-	 * in one session counted the previous run's completions (-20 descs).
-	 * Linux does the same on teardown (al_eth_udma_queues_reset_all). */
-	if (priv->tx_q && al_udma_q_reset(priv->tx_q))
-		dev_err(dev, "tx queue reset failed\n");
-	if (priv->rx_q && al_udma_q_reset(priv->rx_q))
-		dev_err(dev, "rx queue reset failed\n");
 
 	priv->started = false;
 }
