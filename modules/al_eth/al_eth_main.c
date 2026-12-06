@@ -5548,6 +5548,37 @@ static void al_eth_get_strings(struct net_device *netdev, u32 sset, u8 *data)
 
 /****************** ETHTOOL_STATS END ******************/
 
+/* ethtool --get/set-tunable rx-copybreak; same field as the small_copy_len sysfs knob (#326). */
+static int al_eth_get_tunable(struct net_device *netdev,
+			      const struct ethtool_tunable *tuna, void *data)
+{
+	struct al_eth_adapter *adapter = netdev_priv(netdev);
+
+	if (tuna->id != ETHTOOL_RX_COPYBREAK)
+		return -EOPNOTSUPP;
+
+	*(u32 *)data = adapter->small_copy_len;
+	return 0;
+}
+
+static int al_eth_set_tunable(struct net_device *netdev,
+			      const struct ethtool_tunable *tuna,
+			      const void *data)
+{
+	struct al_eth_adapter *adapter = netdev_priv(netdev);
+	u32 len;
+
+	if (tuna->id != ETHTOOL_RX_COPYBREAK)
+		return -EOPNOTSUPP;
+
+	len = *(const u32 *)data;
+	if (len > netdev->mtu)
+		return -EINVAL;
+
+	adapter->small_copy_len = len;
+	return 0;
+}
+
 static const struct ethtool_ops al_eth_ethtool_ops = {
 	.supported_coalesce_params = ETHTOOL_COALESCE_USECS |
 				     ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
@@ -5578,6 +5609,8 @@ static const struct ethtool_ops al_eth_ethtool_ops = {
 	.set_channels		= al_eth_set_channels,
 	.get_eee		= al_eth_get_eee,
 	.set_eee		= al_eth_set_eee,
+	.get_tunable		= al_eth_get_tunable,
+	.set_tunable		= al_eth_set_tunable,
 };
 
 /* These numbers were obtained empirically by simulation of valid mss, header length
