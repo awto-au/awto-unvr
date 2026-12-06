@@ -2404,7 +2404,8 @@ DMESG_BAD = re.compile(
 # Known-benign and already tracked: #55 (MSI-X fallback works).
 DMESG_BENIGN = (
     "of_irq_parse_pci: failed with rc=-22",
-    "DMA-API: preallocated",  # DMA_API_DEBUG boot banner, not a report
+    "DMA-API: preallocated",  # DMA_API_DEBUG boot banners, not reports
+    "DMA-API: debugging enabled",
 )
 # Error counters: any growth between two looks is a finding.
 HEALTH_ERROR_COUNTERS = ("rx_errors", "rx_crc_errors", "tx_errors")
