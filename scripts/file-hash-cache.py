@@ -323,7 +323,11 @@ def hash_and_record(path: str, gate, suspects: dict) -> str:
     attrs = read_attrs(path)
     digest = hash_file(path, gate)
     st2 = os.lstat(path)
-    if st2.st_mtime_ns != st.st_mtime_ns or st2.st_size != st.st_size:
+    if (
+        st2.st_mtime_ns != st.st_mtime_ns
+        or st2.st_size != st.st_size
+        or (st2.st_dev, st2.st_ino) != (st.st_dev, st.st_ino)  # renamed over: other file
+    ):
         return "settling"  # changed while reading: next pass
     now = time.time()
     if attrs is not None and not is_stale(st2, attrs):

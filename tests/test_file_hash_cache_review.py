@@ -103,3 +103,25 @@ def test_future_mtime_is_hashed_not_settling_forever(root, tmp_path):
     f = mk(root, "future", age=-30 * DAY)  # mtime a month ahead (bad clock, camera)
     hb = run(root, tmp_path)
     assert hb["hashed"] == 1 and fhc.read_attrs(str(f)) is not None
+
+
+def test_replaced_file_with_same_stamps_is_not_suspect(
+    root, tmp_path, fake_xattrs, monkeypatch
+):
+    """Rename-over between stat and open (same size+mtime) must not read as bitrot."""
+    f = mk(root, "a", b"original")
+    run(root, tmp_path)
+    fake_xattrs[(str(f), fhc.A_VERIFIED)] = str(int(time.time()) - 100 * DAY).encode()
+    orig = fhc.hash_file
+
+    def swap_then_hash(p, g=None):
+        st = os.stat(p)
+        new = Path(p).with_name("new")
+        new.write_bytes(b"0riginal")
+        os.utime(new, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(new, p)
+        return orig(p, g)
+
+    monkeypatch.setattr(fhc, "hash_file", swap_then_hash)
+    hb = run(root, tmp_path)
+    assert hb["suspect_count"] == 0 and hb["settling"] == 1
