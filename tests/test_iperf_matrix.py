@@ -37,6 +37,7 @@ def test_parse_udp():
     }
     r = m.parse(j, udp=True)
     assert r["retr"] is None and r["loss_pct"] == 0.5
+    assert round(r["mbps"]) == 796 and round(r["offered_mbps"]) == 800
 
 
 def test_summarise_mean_min_max():

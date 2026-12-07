@@ -42,10 +42,13 @@ def parse(j: dict, udp: bool) -> dict:
     end = j["end"]
     if udp:
         s = end["sum"]
+        # -b 0 floods: bits_per_second is what was offered; goodput = offered x (1 - loss)
+        loss = s.get("lost_percent") or 0.0
         return {
-            "mbps": s["bits_per_second"] / 1e6,
+            "mbps": s["bits_per_second"] / 1e6 * (1 - loss / 100),
+            "offered_mbps": s["bits_per_second"] / 1e6,
             "retr": None,
-            "loss_pct": s.get("lost_percent"),
+            "loss_pct": loss,
             "cpu": end["cpu_utilization_percent"]["host_total"],
         }
     rcv = end["sum_received"]["bits_per_second"] / 1e6
@@ -106,14 +109,22 @@ def start_server(host: str, iface: str) -> subprocess.Popen:
     )
 
 
+SSH_TRIES = (
+    3  # rc 255 = ssh could not connect (control path blip), not an iperf failure
+)
+
+
 def run_case(box: str, argv: list[str], limit_s: int) -> dict:
     try:
-        r = subprocess.run(
-            ["ssh", *_box.SSH_OPTS_BATCH, f"root@{box}", " ".join(argv)],
-            capture_output=True,
-            text=True,
-            timeout=limit_s,
-        )
+        for _ in range(SSH_TRIES):
+            r = subprocess.run(
+                ["ssh", *_box.SSH_OPTS_BATCH, f"root@{box}", " ".join(argv)],
+                capture_output=True,
+                text=True,
+                timeout=limit_s,
+            )
+            if r.returncode != 255:
+                break
     except subprocess.TimeoutExpired:
         # killing ssh leaves the box-side client running and the server 'busy' for every later case
         subprocess.run(
