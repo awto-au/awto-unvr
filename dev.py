@@ -1086,6 +1086,16 @@ def cmd_iperf_matrix(extra: list[str]) -> int:
 
 
 @command(
+    "resumable all-zeros fill of one disk by SERIAL as an enabled systemd service on "
+    "the box; survives reboots (scripts/disk-zero-fill.py)",
+    args="SERIAL plan|go|status|verify [--wipefs]",
+    kind="action",
+)
+def cmd_zero_fill(extra: list[str]) -> int:
+    return _run_script("scripts/disk-zero-fill.py", extra)
+
+
+@command(
     "concurrent long-duration soak: iperf3 both al_eth ports + fio --direct=1 "
     "reads on every SATA and USB disk, all at once, sampling dmesg/ethtool/"
     "interrupts throughout - finds the faults that only appear under sustained "
