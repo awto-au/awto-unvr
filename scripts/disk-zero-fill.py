@@ -24,8 +24,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-BLOCK = 64 << 20  # 64 MiB O_DIRECT writes: large enough to stream, small enough to checkpoint often
-CHECKPOINT = 16  # blocks (1 GiB) between state-file writes; a reboot loses < 1 GiB (~6 s)
+BLOCK = (
+    64 << 20
+)  # 64 MiB O_DIRECT writes: large enough to stream, small enough to checkpoint often
+CHECKPOINT = (
+    16  # blocks (1 GiB) between state-file writes; a reboot loses < 1 GiB (~6 s)
+)
 STATE_DIR = "/var/lib/awto-zero-fill"
 BOX_PATH = "/usr/local/sbin/awto-zero-fill.py"
 TMP_PASS = "awto-erase"
@@ -38,7 +42,10 @@ def unit(serial: str) -> str:
 
 def resolve_local(serial: str) -> str:
     out = subprocess.run(
-        ["lsblk", "-dn", "-o", "NAME,SERIAL,TYPE"], capture_output=True, text=True, check=True
+        ["lsblk", "-dn", "-o", "NAME,SERIAL,TYPE"],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     for line in out.splitlines():
         p = line.split()
@@ -55,14 +62,29 @@ def worker(serial: str) -> int:
     sec = subprocess.run(["hdparm", "-I", dev], capture_output=True, text=True).stdout
     if re.search(r"^\s*enabled", sec.split("Security:", 1)[-1], re.M):
         # left by an interrupted ATA erase; must clear before the drive accepts writes
-        subprocess.run(["hdparm", "--user-master", "u", "--security-disable", TMP_PASS, dev], check=False)
+        subprocess.run(
+            ["hdparm", "--user-master", "u", "--security-disable", TMP_PASS, dev],
+            check=False,
+        )
+
     def getsize() -> int:
-        return int(subprocess.run(["blockdev", "--getsize64", dev], capture_output=True, text=True, check=True).stdout)
+        return int(
+            subprocess.run(
+                ["blockdev", "--getsize64", dev],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
 
     size = getsize()
-    if size == 0:  # a drive that was locked at probe time keeps reporting 0 B until rescanned
+    if (
+        size == 0
+    ):  # a drive that was locked at probe time keeps reporting 0 B until rescanned
         Path(f"/sys/block/{dev.split('/')[-1]}/device/rescan").write_text("1")
-        time.sleep(2)  # rescan is async: IDENTIFY + capacity read take < 1 s on SATA; 2 s = 2x
+        time.sleep(
+            2
+        )  # rescan is async: IDENTIFY + capacity read take < 1 s on SATA; 2 s = 2x
         size = getsize()
     if size == 0:
         print(f"{dev} reports 0 bytes (still locked?)", flush=True)
@@ -85,7 +107,10 @@ def worker(serial: str) -> int:
             if n % CHECKPOINT == 0:
                 os.fsync(fd)
                 state.write_text(f"{off} {size} {time.time():.0f}\n")
-                print(f"{off >> 30} GiB {(off - o0) / (time.monotonic() - t0) / 1e6:.0f} MB/s", flush=True)
+                print(
+                    f"{off >> 30} GiB {(off - o0) / (time.monotonic() - t0) / 1e6:.0f} MB/s",
+                    flush=True,
+                )
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -98,7 +123,12 @@ def box(cmd: str, check: bool = True) -> str:
     import _box
 
     r = subprocess.run(
-        ["ssh", *_box.SSH_OPTS_BATCH, f"root@{_box.require()}", "export PATH=/usr/sbin:$PATH; " + cmd],
+        [
+            "ssh",
+            *_box.SSH_OPTS_BATCH,
+            f"root@{_box.require()}",
+            "export PATH=/usr/sbin:$PATH; " + cmd,
+        ],
         capture_output=True,
         text=True,
         timeout=60,  # short queries; 60 s = stall bound
@@ -111,7 +141,14 @@ def box(cmd: str, check: bool = True) -> str:
 
 def guard(serial: str) -> str:
     out = box("lsblk -dn -o NAME,SERIAL,TYPE")
-    dev = next(("/dev/" + p[0] for p in map(str.split, out.splitlines()) if len(p) >= 3 and p[1] == serial), None)
+    dev = next(
+        (
+            "/dev/" + p[0]
+            for p in map(str.split, out.splitlines())
+            if len(p) >= 3 and p[1] == serial
+        ),
+        None,
+    )
     if not dev:
         raise SystemExit(f"refused: no disk with serial {serial}")
     name = dev.split("/")[-1]
@@ -133,7 +170,12 @@ def go(serial: str) -> None:
     import _box
 
     subprocess.run(
-        ["scp", *_box.SSH_OPTS_BATCH, str(Path(__file__).resolve()), f"root@{_box.require()}:{BOX_PATH}"],
+        [
+            "scp",
+            *_box.SSH_OPTS_BATCH,
+            str(Path(__file__).resolve()),
+            f"root@{_box.require()}:{BOX_PATH}",
+        ],
         check=True,
         timeout=60,
     )
@@ -153,7 +195,10 @@ def status(serial: str) -> None:
     rec = box(f"cat {STATE_DIR}/{serial} 2>/dev/null || true").split()
     if rec:
         off, size = int(rec[0]), int(rec[1])
-        print(f"{off / size * 100:.1f}% ({off >> 30} of {size >> 30} GiB)" + (" DONE" if "done" in rec else ""))
+        print(
+            f"{off / size * 100:.1f}% ({off >> 30} of {size >> 30} GiB)"
+            + (" DONE" if "done" in rec else "")
+        )
     print(box(f"journalctl -u {u} -n 2 --no-pager -o cat || true"))
 
 
@@ -165,7 +210,12 @@ def verify(serial: str, wipefs: bool) -> int:
     offs = sorted({0, mib - 1, *(mib * i // SAMPLES for i in range(1, SAMPLES))})
     bad = 0
     for o in offs:
-        if box(f"dd if={dev} bs=1M skip={o} count=1 iflag=direct 2>/dev/null | tr -d '\\000' | wc -c") != "0":
+        if (
+            box(
+                f"dd if={dev} bs=1M skip={o} count=1 iflag=direct 2>/dev/null | tr -d '\\000' | wc -c"
+            )
+            != "0"
+        ):
             bad += 1
             print(f"NON-ZERO at MiB {o}")
     print(f"verify {dev}: {len(offs)} blocks sampled, {bad} with data")
