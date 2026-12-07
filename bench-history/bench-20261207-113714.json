@@ -1,0 +1,24 @@
+{
+  "timestamp": "2026-12-07T11:37:14+11:00",
+  "commit": "55da3e9-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 7467 iops, xor0 20000 tests 0 fail 6645 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 155 fail 19 iops, xor0 300 tests 261 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "dma dma0chan0 copy iops": 7466.67,
+    "dma dma0chan0 xor iops": 6644.92
+  },
+  "info": {},
+  "all_ok": true
+}

@@ -1075,6 +1075,17 @@ def cmd_iperf_server(extra: list[str]) -> int:
 
 
 @command(
+    "iperf3 matrix from woomera to this host over ONE NIC: TCP 1/2/4 streams x "
+    "fwd/-R, UDP 1400 B, repeats, mean/min-max/retransmits/box CPU as a markdown "
+    "table (scripts/iperf-matrix.py)",
+    args="--iface NIC [--host-iface NIC] [--duration S] [--repeats N] [--no-udp]",
+    kind="action",
+)
+def cmd_iperf_matrix(extra: list[str]) -> int:
+    return _run_script("scripts/iperf-matrix.py", extra)
+
+
+@command(
     "concurrent long-duration soak: iperf3 both al_eth ports + fio --direct=1 "
     "reads on every SATA and USB disk, all at once, sampling dmesg/ethtool/"
     "interrupts throughout - finds the faults that only appear under sustained "

@@ -1,0 +1,104 @@
+{
+  "timestamp": "2026-12-06T12:07:02+11:00",
+  "commit": "f003ac9",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc5-kasan-0fca594+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc5-kasan-0fca594+, al_eth_1g vermagic=7.4.0-rc5-kasan-0fca594+ running=7.4.0-rc5-kasan-0fca594+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "2 line(s): [    0.127137] DMA-API: preallocated 65536 debug entries"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "161.0 MB/s (32.0MB in 0.20s)"
+    },
+    {
+      "name": "sata sdb",
+      "ok": true,
+      "detail": "147.1 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "66.3 MB/sec"
+    },
+    {
+      "name": "sata sdd",
+      "ok": true,
+      "detail": "183.4 MB/sec"
+    },
+    {
+      "name": "usb sda",
+      "ok": true,
+      "detail": "198.1 MB/sec"
+    },
+    {
+      "name": "usb sda link",
+      "ok": true,
+      "detail": "5000 Mb/s negotiated"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 7443 iops, xor0 20000 tests 0 fail 6545 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 154 fail 19 iops, xor0 300 tests 258 fail 11 iops"
+    },
+    {
+      "name": "ssm setup",
+      "ok": false,
+      "detail": "rc=1: losetup: /var/tmp/alssm-stress.img: failed to set up loop device: No such file or directory"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "crypto xts(aes) [xts-aes-ce]": 160.9930251029647,
+    "sata sdb": 147.13,
+    "sata sdc": 66.26,
+    "sata sdd": 183.4,
+    "usb sda": 198.13,
+    "usb sda link": 5000.0,
+    "dma dma0chan0 copy iops": 7442.6,
+    "dma dma0chan0 xor iops": 6545.48
+  },
+  "info": {
+    "kernel": "7.4.0-rc5-kasan-0fca594+"
+  },
+  "all_ok": false
+}

@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-12-06T13:27:33+11:00",
+  "commit": "c33e07c-dirty",
+  "host": "192.168.25.40",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "stress memtester 256M",
+      "ok": true,
+      "detail": "Done."
+    },
+    {
+      "name": "stress stress-ng 60s",
+      "ok": true,
+      "detail": "stress-ng: info:  [5159] successful run completed in 1 min 1.53 sec"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": true
+}

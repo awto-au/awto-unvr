@@ -1,0 +1,109 @@
+{
+  "timestamp": "2026-12-06T12:12:03+11:00",
+  "commit": "f003ac9-dirty",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc5-kasan-0fca594+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc5-kasan-0fca594+, al_eth_1g vermagic=7.4.0-rc5-kasan-0fca594+ running=7.4.0-rc5-kasan-0fca594+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "2 line(s): [    0.127137] DMA-API: preallocated 65536 debug entries"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "163.8 MB/s (32.0MB in 0.20s)"
+    },
+    {
+      "name": "sata sdb",
+      "ok": true,
+      "detail": "226.4 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "205.9 MB/sec"
+    },
+    {
+      "name": "sata sdd",
+      "ok": true,
+      "detail": "184.8 MB/sec"
+    },
+    {
+      "name": "usb sda",
+      "ok": true,
+      "detail": "199.2 MB/sec"
+    },
+    {
+      "name": "usb sda link",
+      "ok": true,
+      "detail": "5000 Mb/s negotiated"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 7507 iops, xor0 20000 tests 0 fail 6560 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 155 fail 19 iops, xor0 300 tests 262 fail 11 iops"
+    },
+    {
+      "name": "stress memtester 256M",
+      "ok": true,
+      "detail": "Done."
+    },
+    {
+      "name": "stress stress-ng 60s",
+      "ok": true,
+      "detail": "stress-ng: info:  [2722] successful run completed in 1 min 1.54 sec"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "crypto xts(aes) [xts-aes-ce]": 163.79345896656315,
+    "sata sdb": 226.45,
+    "sata sdc": 205.89,
+    "sata sdd": 184.82,
+    "usb sda": 199.15,
+    "usb sda link": 5000.0,
+    "dma dma0chan0 copy iops": 7507.47,
+    "dma dma0chan0 xor iops": 6559.62
+  },
+  "info": {
+    "kernel": "7.4.0-rc5-kasan-0fca594+"
+  },
+  "all_ok": false
+}
