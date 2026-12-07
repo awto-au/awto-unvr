@@ -97,3 +97,9 @@ def test_malformed_request_does_not_wedge_pass(root, tmp_path):
     hb = run(root, tmp_path)
     assert hb["finished"]
     assert list((sd / "requests").glob("*.json")) == []
+
+
+def test_future_mtime_is_hashed_not_settling_forever(root, tmp_path):
+    f = mk(root, "future", age=-30 * DAY)  # mtime a month ahead (bad clock, camera)
+    hb = run(root, tmp_path)
+    assert hb["hashed"] == 1 and fhc.read_attrs(str(f)) is not None

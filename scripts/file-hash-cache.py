@@ -575,7 +575,8 @@ def scan(
             elif outcome == "settling":
                 hb["settling"] += 1
             return
-        if started - st.st_mtime < SETTLE_S:
+        # A future mtime is not "being written" (a write would reset it to now); the pre/post stat covers a race.
+        if 0 <= started - st.st_mtime < SETTLE_S:
             hb["settling"] += 1
             return
         outcome = hash_and_record(path, th, suspects)
