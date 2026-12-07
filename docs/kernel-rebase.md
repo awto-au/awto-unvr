@@ -32,7 +32,7 @@ network check). It reports `ours` / `theirs` per tree and names what is behind.
 
 ## Our carried commits
 
-8 on top of upstream. 6 are board support:
+10 on top of upstream (`git rev-list --count v7.4-rc6..HEAD`). Board support (the 6 below depend on the PCIe host controller `PCIE_AL_INTERNAL` and the `dbi_base` pre-set; 2 more are board-DTS syncs):
 
 - `3c1292359df6` arm64: dts: amazon: UNVR/UDM-Pro board DTS
 - `4e1b0b2db2b8` arm64: configs: unvr_defconfig

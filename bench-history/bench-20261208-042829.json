@@ -1,0 +1,125 @@
+{
+  "timestamp": "2026-12-08T04:28:29+11:00",
+  "commit": "72daf02",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-72daf02+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-72daf02+, al_eth_1g vermagic=7.4.0-rc6-perf-72daf02+ running=7.4.0-rc6-perf-72daf02+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": true,
+      "detail": "no trouble lines"
+    },
+    {
+      "name": "eth 1G host->box",
+      "ok": true,
+      "detail": "921 Mbits/sec"
+    },
+    {
+      "name": "eth 1G box->host",
+      "ok": true,
+      "detail": "940 Mbits/sec"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "8.58 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "6.81 Gbits/sec"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "634.3 MB/s (32.0MB in 0.05s)"
+    },
+    {
+      "name": "sata sda",
+      "ok": true,
+      "detail": "178.4 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "206.6 MB/sec"
+    },
+    {
+      "name": "sata sdd",
+      "ok": true,
+      "detail": "252.5 MB/sec"
+    },
+    {
+      "name": "usb sdb",
+      "ok": true,
+      "detail": "360.3 MB/sec"
+    },
+    {
+      "name": "usb sdb link",
+      "ok": true,
+      "detail": "5000 Mb/s negotiated"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 76956 iops, xor0 20000 tests 0 fail 73290 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 139 fail 21 iops, xor0 300 tests 261 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "eth 1G host->box": 921.0,
+    "eth 1G box->host": 940.0,
+    "eth 10G host->box": 8580.0,
+    "eth 10G box->host": 6810.0,
+    "crypto xts(aes) [xts-aes-ce]": 634.2957654949759,
+    "sata sda": 178.38,
+    "sata sdc": 206.64,
+    "sata sdd": 252.52,
+    "usb sdb": 360.26,
+    "usb sdb link": 5000.0,
+    "dma dma0chan0 copy iops": 76956.22,
+    "dma dma0chan0 xor iops": 73290.14
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-72daf02+",
+    "eth 1G v6 exthdr": "skipped: no global IPv6 on enp8s0",
+    "eth 10G v6 exthdr": "skipped: no global IPv6 on enp8s0"
+  },
+  "all_ok": true
+}

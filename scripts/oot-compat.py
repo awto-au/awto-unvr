@@ -19,7 +19,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _kbuild import CC_ARG, OOT_MODULES, SHIM_DIR  # noqa: E402
+from _kbuild import CC_ARG, OOT_MODULES  # noqa: E402
+
 from _repo import REPO, TMP, make_log  # noqa: E402
 
 log = make_log("oot-compat")
