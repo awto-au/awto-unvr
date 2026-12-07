@@ -465,6 +465,8 @@ def process_requests(
             break
         try:
             req = json.loads(f.read_text())
+            if not isinstance(req, dict):
+                raise ValueError("request is not an object")
             if req.get("name") != name:
                 continue
         except (OSError, ValueError):
@@ -486,7 +488,7 @@ def process_requests(
                 state="error",
                 error=f"not finished within the {int(BUDGET_S)} s pass budget",
             )
-        except (ValueError, KeyError, OSError) as e:
+        except (ValueError, KeyError, TypeError, OSError) as e:
             result.update(state="error", error=str(e))
         atomic_write(res_dir / f"{f.stem}.json", json.dumps(result))
         f.unlink(missing_ok=True)

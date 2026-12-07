@@ -87,3 +87,13 @@ def test_stale_suspect_flag_not_left_on_new_stamps(
     monkeypatch.setattr(fhc, "xset", failing_xset)
     run(root, tmp_path)
     assert fhc.describe(str(f))["state"] != "suspect"
+
+
+def test_malformed_request_does_not_wedge_pass(root, tmp_path):
+    sd = tmp_path / "s"
+    (sd / "requests").mkdir(parents=True)
+    (sd / "requests" / "a.json").write_text("[]")
+    (sd / "requests" / "b.json").write_text(json.dumps({"name": "t", "path": 123}))
+    hb = run(root, tmp_path)
+    assert hb["finished"]
+    assert list((sd / "requests").glob("*.json")) == []
