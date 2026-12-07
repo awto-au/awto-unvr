@@ -38,6 +38,11 @@ TREES = {
         "truenas",
         "TrueNAS truenas/linux-6.18 @ 6.18.60, pristine; build tree is truenas-unvr (#338)",
     ),
+    "linux-v6.18.66-openwrt": (
+        "2c7bb1d0212c23234a9f85123eb7a36eecc76776",  # v6.18.66
+        "stable",
+        "OpenWrt kernel base v6.18.66 (#401); board series on branch unvr/openwrt-6.18.66",
+    ),
     "linux-qnap-tsx32x": (
         "6864002c76982f3af47757db564a09f99f91425a",
         "qnap",
