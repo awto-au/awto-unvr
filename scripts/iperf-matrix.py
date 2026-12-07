@@ -5,7 +5,8 @@
 
   ./dev.py iperf-matrix --iface enp0s2 [--host-iface enp8s0] [--duration 15] [--repeats 3]
 
-- Server = this host's always-on iperf3 on :5701 (`./dev.py iperf-server`).
+- Server = a private iperf3 on this host, pinned with -B/--bind-dev to --host-iface: the reverse (-R) leg leaves
+  through the server's socket, so an unpinned server sends out of whichever NIC the route picks (#170, 941 Mbit/s on a 10G test).
 - Client runs on the box, pinned with -B <nic ip> --bind-dev <iface>; -B alone does not pin the egress port (#170).
 - One NIC per invocation. Writes tmp/logs/iperf-matrix-<stamp>.{json,md}; the .md table is the report.
 - Throughput above the link rate = traffic left by another port: the case is flagged INVALID (#315).
@@ -28,7 +29,7 @@ from _net import WOOMERA_NIC_IPS  # noqa: E402
 from _repo import REPO, make_log  # noqa: E402
 
 log = make_log("iperf-matrix")
-SERVER_PORT = 5701  # scripts/iperf-server.py
+SERVER_PORT = 5711  # private, not the always-on :5701
 # omit 2 s TCP slow-start; iperf3 connects in < 1 s on a LAN: limit = duration + 2 + 8 s, then fail with the case named
 OMIT_S = 2
 SLACK_S = 8
@@ -96,13 +97,31 @@ def link_mbps(box: str, iface: str) -> float:
     return float(r.stdout.strip())
 
 
-def run_case(box: str, argv: list[str], limit_s: int) -> dict:
-    r = subprocess.run(
-        ["ssh", *_box.SSH_OPTS_BATCH, f"root@{box}", " ".join(argv)],
-        capture_output=True,
-        text=True,
-        timeout=limit_s,
+def start_server(host: str, iface: str) -> subprocess.Popen:
+    subprocess.run(["pkill", "-f", f"^iperf3 -s -p {SERVER_PORT}"], check=False)
+    return subprocess.Popen(
+        ["iperf3", "-s", "-p", str(SERVER_PORT), "-B", host, "--bind-dev", iface],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
+
+
+def run_case(box: str, argv: list[str], limit_s: int) -> dict:
+    try:
+        r = subprocess.run(
+            ["ssh", *_box.SSH_OPTS_BATCH, f"root@{box}", " ".join(argv)],
+            capture_output=True,
+            text=True,
+            timeout=limit_s,
+        )
+    except subprocess.TimeoutExpired:
+        # killing ssh leaves the box-side client running and the server 'busy' for every later case
+        subprocess.run(
+            ["ssh", *_box.SSH_OPTS_BATCH, f"root@{box}", "pkill -x iperf3"],
+            check=False,
+            timeout=20,
+        )
+        raise
     if r.returncode:
         raise RuntimeError(f"rc={r.returncode}: {(r.stdout + r.stderr)[-200:]}")
     return json.loads(r.stdout)
@@ -153,6 +172,15 @@ def main() -> int:
             for rev in (False, True)
         ]
     results = []
+    server = start_server(target, a.host_iface)
+    try:
+        run_cases(a, cases, box, local, target, link, results)
+    finally:
+        server.terminate()
+    return write_report(a, results, box, local, target, link, kernel)
+
+
+def run_cases(a, cases, box, local, target, link, results):
     for name, streams, rev, udp in cases:
         argv = client_argv(target, local, a.iface, streams, rev, a.duration, udp)
         runs = []
@@ -176,6 +204,8 @@ def main() -> int:
             + (" INVALID" if s["invalid"] else "")
         )
 
+
+def write_report(a, results, box, local, target, link, kernel) -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = REPO / "tmp" / "logs" / f"iperf-matrix-{stamp}"
     meta = {
