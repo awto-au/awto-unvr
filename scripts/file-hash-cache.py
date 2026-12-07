@@ -80,7 +80,9 @@ UNIT = "awto-filehash@"
 
 
 class BudgetExpired(Exception):
-    """Pass budget ran out while paused or mid-file."""
+    """Pass budget ran out while paused or mid-file; `read` = bytes of the file read, None if unknown."""
+
+    read: int | None = None
 
 
 # xattr access is isolated here so tests can swap in a fake store.
@@ -145,7 +147,11 @@ def hash_file(path: str, gate=None) -> str:
     with open(path, "rb") as f:
         while True:
             if gate is not None and done >= next_gate:
-                gate()
+                try:
+                    gate()
+                except BudgetExpired as e:
+                    e.read = done
+                    raise
                 next_gate = done + GATE_BYTES
             chunk = f.read(CHUNK)
             if not chunk:
@@ -602,10 +608,13 @@ def scan(
         rel = os.path.relpath(path, root)
         try:
             visit(path)
-        except BudgetExpired:
+        except BudgetExpired as e:
             stopped = True
             # A file that outlasts the budget twice in a row would pin the cursor: defer it a lap.
-            if cur["stuck"] == rel:
+            # Expiry before its first byte (paused for I/O, budget gone at the gate) is not the file's fault.
+            if e.read == 0:
+                pass
+            elif cur["stuck"] == rel:
                 hb["skipped_long"] += 1
                 log(f"{path}: unfinished in two passes, skipped until next lap")
                 cur["stuck"] = None

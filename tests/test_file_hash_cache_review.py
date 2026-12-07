@@ -125,3 +125,31 @@ def test_replaced_file_with_same_stamps_is_not_suspect(
     monkeypatch.setattr(fhc, "hash_file", swap_then_hash)
     hb = run(root, tmp_path)
     assert hb["suspect_count"] == 0 and hb["settling"] == 1
+
+
+def test_pressure_expiry_before_reading_is_not_a_stuck_file(root, tmp_path):
+    """Two passes that only waited on I/O pressure must not defer a file that was never read."""
+    mk(root, "a")
+    now = [time.time()]
+    clock = lambda: now[0]  # noqa: E731
+
+    def tick(s):
+        now[0] += 400
+
+    for _ in range(3):
+        calls = []
+
+        def pressure():  # walk gate passes, the file's own read gate waits
+            calls.append(1)
+            return 0.0 if len(calls) == 1 else 99.0
+
+        hb = fhc.scan(
+            str(root),
+            "t",
+            300,
+            tmp_path / "s",
+            pressure_fn=pressure,
+            sleep=tick,
+            clock=clock,
+        )
+        assert hb["skipped_long"] == 0

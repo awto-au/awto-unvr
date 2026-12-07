@@ -25,7 +25,7 @@ Lazy SHA-256 of every file on woomera's data filesystems, stored in the file's o
 - Next pass resumes after the cursor. Dirs that sort entirely before it are not listed or stat'd.
 - Walk reaches the end → lap complete, cursor cleared; next pass starts a new lap.
 - Cursor file for a different root is ignored (new lap).
-- A file cut off by the budget is retried from the start of the next pass; cut off again (a full pass was not enough) → skipped until the next lap, counted in `skipped_long`, logged. Stops one huge file pinning the lap.
+- A file cut off by the budget mid-read (not while paused before its first byte) is retried from the start of the next pass; cut off again (a full pass was not enough) → skipped until the next lap, counted in `skipped_long`, logged. Stops one huge file pinning the lap.
 - Why: a whole-tree walk past the deadline (stat + xattr per file just to count) on a cold HDD cache outran `TimeoutStartSec`; the pass was killed before writing the heartbeat or serving requests (#390, 2026-12-02).
 
 ## Staying out of the way
