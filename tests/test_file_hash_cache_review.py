@@ -67,3 +67,23 @@ def test_suspect_recorded_even_if_xattr_write_fails(
     monkeypatch.setattr(fhc, "xset", failing_xset)
     hb = run(root, tmp_path)
     assert hb["suspect_count"] == 1
+
+
+def test_stale_suspect_flag_not_left_on_new_stamps(
+    root, tmp_path, fake_xattrs, monkeypatch
+):
+    """A rehash interrupted after the stamps are written must not leave an old suspect flag."""
+    f = mk(root, "a", b"original")
+    run(root, tmp_path)
+    fake_xattrs[(str(f), fhc.A_SUSPECT)] = b"x" * 64
+    f.write_bytes(b"changed content")
+    os.utime(f, (time.time() - 3600,) * 2)
+
+    def failing_xset(p, n, v):
+        if n == fhc.A_VERIFIED:
+            raise OSError(28, "No space left on device")
+        fake_xattrs[(str(p), n)] = v
+
+    monkeypatch.setattr(fhc, "xset", failing_xset)
+    run(root, tmp_path)
+    assert fhc.describe(str(f))["state"] != "suspect"

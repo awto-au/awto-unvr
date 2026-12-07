@@ -156,6 +156,7 @@ def hash_file(path: str, gate=None) -> str:
 
 
 def write_attrs(path: str, digest: str, st: os.stat_result, now: float) -> None:
+    xdel(path, A_SUSPECT)  # first: an interrupted write must not leave it on the new stamps
     for k, v in (
         (A_HASH, digest),
         (A_MTIME, str(st.st_mtime_ns)),
@@ -164,7 +165,6 @@ def write_attrs(path: str, digest: str, st: os.stat_result, now: float) -> None:
         (A_VERIFIED, str(int(now))),
     ):
         xset(path, k, v.encode())
-    xdel(path, A_SUSPECT)
 
 
 def read_pressure(path: str = PSI_PATH) -> float:
