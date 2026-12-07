@@ -162,7 +162,9 @@ def hash_file(path: str, gate=None) -> str:
 
 
 def write_attrs(path: str, digest: str, st: os.stat_result, now: float) -> None:
-    xdel(path, A_SUSPECT)  # first: an interrupted write must not leave it on the new stamps
+    xdel(
+        path, A_SUSPECT
+    )  # first: an interrupted write must not leave it on the new stamps
     for k, v in (
         (A_HASH, digest),
         (A_MTIME, str(st.st_mtime_ns)),
@@ -332,7 +334,8 @@ def hash_and_record(path: str, gate, suspects: dict) -> str:
     if (
         st2.st_mtime_ns != st.st_mtime_ns
         or st2.st_size != st.st_size
-        or (st2.st_dev, st2.st_ino) != (st.st_dev, st.st_ino)  # renamed over: other file
+        or (st2.st_dev, st2.st_ino)
+        != (st.st_dev, st.st_ino)  # renamed over: other file
     ):
         return "settling"  # changed while reading: next pass
     now = time.time()
