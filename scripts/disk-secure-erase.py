@@ -3,10 +3,10 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """ATA Secure Erase of one SATA disk on woomera, addressed by SERIAL (letters shift across boots).
 
-  ./scripts/disk-secure-erase.py SERIAL plan|go|status|verify [--wipefs]
+  ./scripts/disk-secure-erase.py SERIAL plan|go [--resume]|status|verify [--wipefs]
 
 - plan   : resolve serial -> device; refuse if mounted, swap, btrfs member, dm/md holder, frozen or locked. Changes nothing.
-- go     : set a temporary ATA user password, start `hdparm --security-erase` as a detached systemd unit on the box.
+- go     : set a temporary ATA user password (--resume: reuse it after an interrupted erase), start `hdparm --security-erase` as a detached systemd unit on the box.
 - status : unit state, ATA security state, minutes elapsed vs the drive's own estimate.
 - verify : after the erase, sample 1 MiB blocks across the device; every byte must be zero. `--wipefs` then clears the table.
 - Normal erase (not enhanced) so the end state is readable as zeros. Box must stay up and the drive untouched until done.
@@ -73,7 +73,7 @@ def security_state(dev: str) -> dict:
     }
 
 
-def refusals(dev: str, serial: str) -> list[str]:
+def refusals(dev: str, serial: str, resume: bool = False) -> list[str]:
     bad = []
     if box(f"grep -c '^{dev}' /proc/mounts /proc/swaps | grep -v ':0' || true"):
         bad.append("mounted or swap")
@@ -96,22 +96,23 @@ def unit(serial: str) -> str:
     return f"awto-erase-{serial}"
 
 
-def cmd_plan(serial: str) -> str:
+def cmd_plan(serial: str, resume: bool = False) -> str:
     dev = resolve(serial)
     info = box(f"lsblk -dn -o MODEL,SIZE {dev}")
     s = security_state(dev)
     log(f"{serial} -> {dev}: {info}; erase estimate {s['est_min']} min")
-    bad = refusals(dev, serial)
+    bad = refusals(dev, serial, resume)
     log("plan: " + ("REFUSED: " + ", ".join(bad) if bad else "ok to erase"))
     if bad:
         raise SystemExit(1)
     return dev
 
 
-def cmd_go(serial: str) -> None:
-    dev = cmd_plan(serial)
+def cmd_go(serial: str, resume: bool) -> None:
+    dev = cmd_plan(serial, resume)
     s = security_state(dev)
-    box(f"hdparm --user-master u --security-set-pass {TMP_PASS} {dev}")
+    if not (resume and s["enabled"]):
+        box(f"hdparm --user-master u --security-set-pass {TMP_PASS} {dev}")
     started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     box(f"echo '{started} {s['est_min']}' > /root/{unit(serial)}.started")
     box(
@@ -173,7 +174,7 @@ def main() -> int:
     if verb == "plan":
         cmd_plan(serial)
     elif verb == "go":
-        cmd_go(serial)
+        cmd_go(serial, "--resume" in sys.argv)
     elif verb == "status":
         cmd_status(serial)
     else:
