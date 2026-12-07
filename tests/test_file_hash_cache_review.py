@@ -1,0 +1,69 @@
+"""file-hash-cache review findings (#378, #390): one test per confirmed bug."""
+
+import importlib.util
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+_spec = importlib.util.spec_from_file_location(
+    "fhc", Path(__file__).resolve().parent.parent / "scripts" / "file-hash-cache.py"
+)
+fhc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fhc)
+
+DAY = 86400
+
+
+@pytest.fixture(autouse=True)
+def fake_xattrs(monkeypatch):
+    store = {}
+    monkeypatch.setattr(fhc, "xget", lambda p, n: store.get((str(p), n)))
+    monkeypatch.setattr(fhc, "xset", lambda p, n, v: store.__setitem__((str(p), n), v))
+    monkeypatch.setattr(fhc, "xdel", lambda p, n: store.pop((str(p), n), None))
+    return store
+
+
+@pytest.fixture
+def root(tmp_path):
+    r = tmp_path / "data"
+    r.mkdir()
+    return r
+
+
+def mk(root, name, data=b"hello", age=7200):
+    f = root / name
+    f.write_bytes(data)
+    t = time.time() - age
+    os.utime(f, (t, t))
+    return f
+
+
+def run(root, tmp_path, **kw):
+    kw.setdefault("budget_s", 60)
+    return fhc.scan(
+        str(root), "t", state_dir=tmp_path / "s", pressure_fn=lambda: 0.0, **kw
+    )
+
+
+def test_suspect_recorded_even_if_xattr_write_fails(
+    root, tmp_path, fake_xattrs, monkeypatch
+):
+    """Read-only subvolume / ENOSPC on the suspect xattr must not hide the mismatch."""
+    f = mk(root, "a", b"original")
+    run(root, tmp_path)
+    st = os.stat(f)
+    f.write_bytes(b"0riginal")
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    fake_xattrs[(str(f), fhc.A_VERIFIED)] = str(int(time.time()) - 100 * DAY).encode()
+
+    def failing_xset(p, n, v):
+        if n == fhc.A_SUSPECT:
+            raise OSError(30, "Read-only file system")
+        fake_xattrs[(str(p), n)] = v
+
+    monkeypatch.setattr(fhc, "xset", failing_xset)
+    hb = run(root, tmp_path)
+    assert hb["suspect_count"] == 1

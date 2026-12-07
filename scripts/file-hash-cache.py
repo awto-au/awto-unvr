@@ -333,7 +333,7 @@ def hash_and_record(path: str, gate, suspects: dict) -> str:
             suspects.pop(path, None)
             return "verified"
         # same stamps, different content: keep the stored hash as evidence
-        xset(path, A_SUSPECT, digest.encode())
+        # Record first: a failing xattr write (EROFS, ENOSPC) must not hide the mismatch.
         suspects[path] = {
             "path": path,
             "stored": attrs["sha256"],
@@ -345,6 +345,7 @@ def hash_and_record(path: str, gate, suspects: dict) -> str:
         log(
             f"SUSPECT {path}: stored {attrs['sha256']} got {digest} (mtime/size unchanged)"
         )
+        xset(path, A_SUSPECT, digest.encode())
         return "suspect"
     write_attrs(path, digest, st2, now)
     suspects.pop(path, None)
