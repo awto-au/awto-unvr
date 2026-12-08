@@ -188,5 +188,7 @@ def pack_payload(image: Path, out: Path) -> int:
         }
     ]
     raw = image.read_bytes()
-    out.write_bytes(lzma.compress(raw, format=lzma.FORMAT_ALONE, filters=filt))
+    data = bytearray(lzma.compress(raw, format=lzma.FORMAT_ALONE, filters=filt))
+    data[5:13] = len(raw).to_bytes(8, "little")  # lzma writes -1; the stub reads the size here
+    out.write_bytes(data)
     return len(raw)
