@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """Boot-to-Linux sweep at a DDR rate: land, `boot`, check Linux, tally (#393).
 
-  ./dev.py ddr-boot-sweep 1866|2133|2400 [--runs N] [--limit-s S]
+  ./dev.py ddr-boot-sweep 1866|2133|2400 [--runs N] [--limit-s S] [--env KEY=VAL]
 
 - Setup (once): land, set persistent `ddr_mhz` (none for 1866), saveenv. Each run then lands
   with the retrain (`uboot-test --cold`) and sends `boot`.
@@ -72,8 +72,9 @@ def console_since(off: int) -> str:
         return f.read().decode(errors="replace")
 
 
-def set_env(rate: str) -> bool:
-    cmd = "setenv bootdelay; setenv ddr_mhz_once; setenv ddr_attempt; "
+def set_env(rate: str, extra: list[str] | None = None) -> bool:
+    cmd = "setenv bootdelay; setenv ddr_mhz_once; setenv ddr_attempt; setenv ddr_ch1_div; "
+    cmd += "".join(f"setenv {kv.replace('=', ' ', 1)}; " for kv in extra or [])
     cmd += f"setenv ddr_mhz {rate}; " if rate != "1866" else "setenv ddr_mhz; "
     r = dev("console-send", "--expect", "OK", "--timeout", "20", cmd + "saveenv")
     return not r.returncode
@@ -126,8 +127,11 @@ def main() -> int:
     ap.add_argument("rate", choices=["1866", "2133", "2400"])
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--limit-s", type=int, default=SSH_LIMIT_S)
+    ap.add_argument(
+        "--env", action="append", default=[], help="extra KEY=VAL set before the runs"
+    )
     a = ap.parse_args()
-    if not land() or not set_env(a.rate):
+    if not land() or not set_env(a.rate, a.env):
         log("setup failed (landing or saveenv)")
         return 1
     n = {"ok": 0, "nologin": 0, "nolanding": 0, "linkdown": 0, "newlines": 0}

@@ -232,6 +232,9 @@ static void wdt_arm(unsigned int hz, unsigned int stall_ms)
 	writel(0x3, w + SP805_CONTROL);	/* INTEN | RESEN; left unlocked for the stage */
 }
 
+/* Experiment (#393): NB PLL ch1 divider for the retrain; env ddr_ch1_div, 0 = stock value. */
+static unsigned int ch1_div;
+
 static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hold, unsigned int mib,
 			bool resume)
 {
@@ -246,6 +249,7 @@ static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hol
 		.wdt_stall_ms = DDRTRAIN_STALL_MS,
 		.memtest_mib = mib,
 		.memtest_base = MEMTEST_BASE,
+		.ch1_div = ch1_div,
 	};
 	unsigned long payload_len = ddrtrain_payload_end - ddrtrain_payload;
 	unsigned long payload_off = ALIGN(mem, 8), agent_off = 0;
@@ -421,6 +425,7 @@ void al_ddrtrain_boot_apply(void)
 	char buf[8];
 
 	printf("ddrtrain: DDR %u MT/s (NB PLL setup_0 %08x)\n", cur, readl(NBPLL_BASE));
+	ch1_div = dectoul(env_get("ddr_ch1_div") ?: "0", NULL);
 	if (att) {
 		tried = dectoul(att, NULL);
 		env_set("ddr_attempt", NULL);

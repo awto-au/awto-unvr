@@ -1108,7 +1108,7 @@ def cmd_ddrtrain_sweep(extra: list[str]) -> int:
 @command(
     "boot-to-Linux sweep at a DDR rate: land + boot N times, tally retrain/login/link-down/dmesg "
     "(#393, scripts/ddr-boot-sweep.py)",
-    args="1866|2133|2400 [--runs N] [--limit-s S]",
+    args="1866|2133|2400 [--runs N] [--limit-s S] [--env KEY=VAL]",
     kind="action",
 )
 def cmd_ddr_boot_sweep(extra: list[str]) -> int:

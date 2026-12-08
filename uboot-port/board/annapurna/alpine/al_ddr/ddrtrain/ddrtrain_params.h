@@ -36,6 +36,7 @@ struct ddrtrain_params {
 	unsigned int agent_src;		/* SRAM copy of low DRAM (EL3 agent) */
 	unsigned int agent_len;		/* restored to DRAM 0 */
 	unsigned int work;		/* DRAM scratch for the LZMA probs */
+	unsigned int ch1_div;		/* NB PLL ch1 divider (DIV1); 0 = leave as stock */
 };
 
 #endif

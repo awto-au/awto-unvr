@@ -214,6 +214,8 @@ static int nbpll_set(const struct rate_ent *r)
 	st_printf("ddrtrain: NB PLL lock %llu us\n", (unsigned long long)st_ticks_to_us(dt));
 
 	pair = rd(NBPLL_BASE + NBPLL_CH_PAIR0) & 0xffff0000U;	/* keep ch1 (DIV1) */
+	if (P->ch1_div)
+		pair = ((uint32_t)P->ch1_div << 16) | (NBPLL_DIV_RELOCK_REQ | NBPLL_DIV_RESET_MASK) << 16;
 	pair |= r->div0 | NBPLL_DIV_RELOCK_REQ | NBPLL_DIV_RESET_MASK;
 	wr(NBPLL_BASE + NBPLL_CH_PAIR0, pair);
 	wr(NBPLL_BASE + NBPLL_CH_PAIR0, pair | NBPLL_DIV_LAST);
