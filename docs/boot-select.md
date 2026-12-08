@@ -76,3 +76,18 @@ awto-uboot picks a **boot profile** from its saved env; Linux sets it over SSH. 
 - Cortex-A57 TRM r1p3 (DDI0488H, "L2 Control Register, EL1"): EL2 write needs `ACTLR_EL3.L2CTLR` (bit 4) - `0x73` has it. `ACTLR_EL3` is unreadable at EL2; U-Boot gates the write on `ACTLR_EL2` bit 4 (same value written by al_boot).
 - TRM: write only with the L2 idle. U-Boot follows the TRM sequence: `dcache_disable()` (flush, MMU + D off), I-cache off, `isb; dsb sy; msr L2CTLR; isb`, caches back on. Secondaries are parked in the EL3 agent (MMU off); no DMA is running at `board_late_init`.
 - The agent's L2 init is guarded by a per-cluster done flag, so PSCI CPU_ON in Linux should not rewrite it. Check from Linux after the first `l2_lat` boot.
+
+## DDR rate (#393)
+
+- Env (awto-uboot, first thing in `board_late_init`; code `al_ddr/ddrtrain_cmd.c` `al_ddrtrain_boot_apply`):
+  - `ddr_mhz` / `ddr_mhz_once`: 2133 or 2400. 1866 / unset = nothing (stock S2 trains 1866; EEPROM and stock U-Boot untouched).
+  - `_once` wins and is cleared + saved before the jump.
+  - `ddr_attempt` (set by U-Boot, never by hand): retrain in flight. Seen at boot with the rate not reached = it failed (watchdog reset back to stock): skipped once, cleared. Rate reached = cleared.
+- Chain: stock S2 trains 1866 -> stock U-Boot -> awto-uboot (pass 1) -> SRAM stage retrains -> stage restores the EL3 agent, unpacks pass 2 to `0x01100000`, enters it.
+  - SRAM (eth unit 0, 416 KiB): stage | LZMA copy of the payload-less U-Boot | snapshot of DRAM `0..0x7000` (EL3 agent at `0x1000`, secondaries parked in it).
+  - Pass 2 is the same U-Boot without the packed copy, so it cannot retrain again. `scripts/uboot-build.py` builds twice (A, then B = A packed inside).
+  - Failure (training, BIST, memtest, exception, 375 ms stall) = SP805 reset = box returns at 1866.
+- Timers after a retrain: CNTFRQ stays at the strap value (EL2 cannot write it).
+  - U-Boot: `CONFIG_ARMV8_CNTFRQ_BROKEN`, `gd->arch.timer_rate_hz` from the NB PLL (`al_nb_timer_hz`).
+  - Linux: `ft_board_setup` sets `clock-frequency` on the `arm,armv8-timer` node when the rate differs.
+- Manual: `ddrtrain 2133 resume` at `awto-nas#`.
