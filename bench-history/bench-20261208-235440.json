@@ -1,0 +1,137 @@
+{
+  "timestamp": "2026-12-08T23:54:40+11:00",
+  "commit": "a316b5e-dirty",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-11fc3c4+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-11fc3c4+, al_eth_1g vermagic=7.4.0-rc6-perf-11fc3c4+ running=7.4.0-rc6-perf-11fc3c4+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": true,
+      "detail": "no trouble lines"
+    },
+    {
+      "name": "eth 1G host->box",
+      "ok": true,
+      "detail": "268 Mbits/sec"
+    },
+    {
+      "name": "eth 1G box->host",
+      "ok": true,
+      "detail": "943 Mbits/sec"
+    },
+    {
+      "name": "eth 1G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 1G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "2.75 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "2.85 Gbits/sec"
+    },
+    {
+      "name": "eth 10G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 10G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "616.1 MB/s (32.0MB in 0.05s)"
+    },
+    {
+      "name": "sata sda",
+      "ok": true,
+      "detail": "236.2 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "142.6 MB/sec"
+    },
+    {
+      "name": "usb sdb",
+      "ok": true,
+      "detail": "330.5 MB/sec"
+    },
+    {
+      "name": "usb sdb link",
+      "ok": true,
+      "detail": "5000 Mb/s negotiated"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 76537 iops, xor0 20000 tests 0 fail 72889 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 149 fail 20 iops, xor0 300 tests 256 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "eth 1G host->box": 268.0,
+    "eth 1G box->host": 943.0,
+    "eth 10G host->box": 2750.0,
+    "eth 10G box->host": 2850.0,
+    "crypto xts(aes) [xts-aes-ce]": 616.0605167026529,
+    "sata sda": 236.19,
+    "sata sdc": 142.6,
+    "usb sdb": 330.52,
+    "usb sdb link": 5000.0,
+    "dma dma0chan0 copy iops": 76536.56,
+    "dma dma0chan0 xor iops": 72888.68
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-11fc3c4+"
+  },
+  "all_ok": true
+}
