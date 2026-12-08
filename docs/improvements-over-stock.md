@@ -41,6 +41,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 | Change | Stock | Evidence / effect |
 |---|---|---|
 | Optic TX equalisation `c_plus_1` 0x2 -> 0x5 (and U-Boot copy) | `same` (0x2 in `optic_tx_params`, vendor `al_init_eth_lm.c:849-855`, table never calibrated for optics) | #121: 34-594 Mbit/s with thousands of retransmits -> 9.42 Gbit/s, 0 retransmits. QNAP moved the same parameter on the same SoC 0x2 -> 0x4. Stock throughput NM |
+| Optic TX taps read from DT `serdes-tx-params` (compiled table as fallback), effective values logged and in debugfs | `differs` (vendor: compile-time statics, params via MAC scratch register) | #207; docs/dt-serdes-tx-params.md. Seeded equal to the old table (no-op) |
 | TX queue selection `netdev_pick_tx()` (stable per flow, XPS-aware) | `differs` (vendor `qid = smp_processor_id()`, `al_eth.c:5644`) | docs/network-throughput-testing.md |
 | Interrupt coalescing `rx-usecs 128` on both al_eth ports, applied every boot (`./dev.py io-tune`) | `differs` (stock rx-usecs 0: one IRQ per packet, adaptive off) | Best practice, kept regardless of benchmark gain (Dan 2026-11-30). #386 |
 | RX NAPI poll completes under budget (`napi_complete`) | `differs` (4.1.37 `al_eth.c:3683-3686` reschedules without completing; 4.19 fixed) | #305: RX queue stall under memory pressure removed, fix 2cb8f10 |
