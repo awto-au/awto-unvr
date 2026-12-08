@@ -27,6 +27,8 @@ DEFCONFIG = REPO / "uboot-port" / "configs" / "alpine_v2_unvr_defconfig"
 CPUPLL_C = REPO / "uboot-port" / "board" / "annapurna" / "alpine" / "al_cpupll.c"
 # awto-uboot clock/L2 env (#29); *_once is cleared + saved by U-Boot before it applies.
 CPU_KEYS = ("cpu_mhz", "cpu_mhz_once", "l2_lat", "l2_lat_once")
+DDR_KEYS = ("ddr_mhz", "ddr_mhz_once")
+DDR_RATES = (2133, 2400)  # al_ddrtrain_boot_apply: 1866 = stock = no key (#393)
 PROFILE_DIR = "/boot/awto"
 PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -120,6 +122,16 @@ def cpu_assigns(mhz: str | None, l2: str | None, default: bool) -> list[str]:
     if not out:
         raise ValueError("nothing to set: give MHZ and/or --l2")
     return out
+
+
+def ddr_assigns(rate: str | None, default: bool) -> list[str]:
+    """uboot_env.py assignment for ddr_mhz[_once]; 'stock' deletes the key."""
+    if rate is None:
+        raise ValueError("nothing to set: give RATE (2133, 2400) or stock")
+    if rate != "stock" and (not rate.isdigit() or int(rate) not in DDR_RATES):
+        raise ValueError(f"ddr rate {rate!r} not in {DDR_RATES} or stock")
+    key = "ddr_mhz" if default else "ddr_mhz_once"
+    return [f"{key}=" + ("" if rate == "stock" else rate)]
 
 
 def check_profile_name(name: str) -> None:

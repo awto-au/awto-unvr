@@ -3,3 +3,11 @@
 {"t": "2026-12-02T12:23:49+1100", "label": "2000-l2-4", "setting": "'mhz': 2000.0 data_lat=4 tag_lat=4", "int64": 1374.86, "matrixprod": 29.93, "cache-l2": 215879.64, "memrate": 99.26, "cpu4-all": 564.58}
 {"t": "2026-12-02T12:41:18+1100", "label": "2000-l2-4-3", "setting": "'mhz': 2000.0 data_lat=4 tag_lat=3", "int64": 1375.52, "matrixprod": 30.01, "cache-l2": 223814.28, "memrate": 99.7, "cpu4-all": 574.37}
 {"t": "2026-12-02T12:42:35+1100", "label": "2000-l2-3-4", "setting": "'mhz': 2000.0 data_lat=3 tag_lat=4", "int64": 1372.17, "matrixprod": 30.01, "cache-l2": 199272.64, "memrate": 95.91, "cpu4-all": 549.54}
+{"t": "2026-12-08T20:12:47+1100", "label": "ddr1866", "setting": "'mhz': 2000.0", "int64": 1364.08, "matrixprod": 30.42, "cache-l2": 236670.23, "memrate": 99.85, "cpu4-all": 562.82}
+{"t": "2026-12-08T20:14:06+1100", "label": "ddr2133", "setting": "'mhz': 2000.0", "int64": 1371.83, "matrixprod": 30.3, "cache-l2": 215857.05, "memrate": 93.31, "cpu4-all": 491.24}
+{"t": "2026-12-08T20:14:31+1100", "label": "ddr2133-r1", "setting": "'mhz': 2000.0", "int64": 1363.9, "matrixprod": 30.4, "cache-l2": 236745.88, "memrate": 93.78, "cpu4-all": 581.94}
+{"t": "2026-12-08T20:14:47+1100", "label": "ddr2133-r2", "setting": "'mhz': 2000.0", "int64": 1372.81, "matrixprod": 30.6, "cache-l2": 223845.24, "memrate": 93.18, "cpu4-all": 565.63}
+{"t": "2026-12-08T20:15:04+1100", "label": "ddr2133-r3", "setting": "'mhz': 2000.0", "int64": 1378.81, "matrixprod": 30.62, "cache-l2": 235435.12, "memrate": 93.62, "cpu4-all": 567.08}
+{"t": "2026-12-08T20:16:10+1100", "label": "ddr1866-r1", "setting": "'mhz': 2000.0", "int64": 1374.53, "matrixprod": 30.17, "cache-l2": 229239.63, "memrate": 99.48, "cpu4-all": 524.34}
+{"t": "2026-12-08T20:16:27+1100", "label": "ddr1866-r2", "setting": "'mhz': 2000.0", "int64": 1376.52, "matrixprod": 30.24, "cache-l2": 236153.69, "memrate": 99.97, "cpu4-all": 562.72}
+{"t": "2026-12-08T20:16:44+1100", "label": "ddr1866-r3", "setting": "'mhz': 2000.0", "int64": 1377.48, "matrixprod": 30.61, "cache-l2": 212967.08, "memrate": 100.15, "cpu4-all": 564.28}

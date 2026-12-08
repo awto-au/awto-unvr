@@ -1,0 +1,24 @@
+{
+  "timestamp": "2026-12-08T20:09:21+11:00",
+  "commit": "11fc3c4-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "eth 1G",
+      "ok": false,
+      "detail": "iperf3 failed (rc=1): iperf3: error - unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: No route to host\n"
+    },
+    {
+      "name": "eth 10G",
+      "ok": false,
+      "detail": "iperf3 failed (rc=1): iperf3: error - unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: No route to host\n"
+    }
+  ],
+  "metrics": {},
+  "info": {
+    "eth 1G v6 exthdr": "skipped: no global IPv6 on br-2c8cac723da0",
+    "eth 10G v6 exthdr": "skipped: no global IPv6 on br-2c8cac723da0"
+  },
+  "all_ok": false
+}

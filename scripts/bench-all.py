@@ -264,6 +264,10 @@ def _dev_iface(pair: dict) -> str:
     if _local_ip(pair["dev_iface"]):
         return pair["dev_iface"]
     for net in sorted(Path("/sys/class/net").iterdir()):
+        if not (
+            net / "device"
+        ).exists():  # bridges/veth report a speed too (docker0 bridge = 10000)
+            continue
         try:
             speed = int((net / "speed").read_text())
         except (OSError, ValueError):
@@ -332,7 +336,8 @@ def bench_eth_pair(
     if target is None:
         report.add(f"eth {label}", False, f"couldn't get IP for {pair['box_iface']}")
         return
-    local_ip = _local_ip(pair["dev_iface"])
+    dev_iface = _dev_iface(pair)  # host NIC names change across host reboots
+    local_ip = _local_ip(dev_iface)
     if local_ip is None:
         report.add(
             f"eth {label}", False, f"couldn't get local IP for {pair['dev_iface']}"
@@ -347,7 +352,7 @@ def bench_eth_pair(
     # immediately (confirmed by a gateway ICMP redirect right after). Not a
     # box-side issue - best-effort, ignore if we lack CAP_NET_ADMIN.
     subprocess.run(
-        ["sudo", "-n", "ip", "neigh", "flush", "dev", pair["dev_iface"]],
+        ["sudo", "-n", "ip", "neigh", "flush", "dev", dev_iface],
         capture_output=True,
         check=False,
     )
@@ -376,7 +381,7 @@ def bench_eth_pair(
         result = subprocess.run(
             # iperf3 has no connect timeout: a bound port with no L2 path
             # hangs in connect(); the process timeout below is the only exit.
-            iperf_client_argv(target, local_ip, pair["dev_iface"], port, duration),
+            iperf_client_argv(target, local_ip, dev_iface, port, duration),
             capture_output=True,
             text=True,
             check=False,
@@ -566,7 +571,7 @@ def _local_ip6(iface: str) -> str | None:
 
 def bench_v6_exthdr(host: str, password: str, pair: dict, report: Report) -> None:
     label = pair["label"]
-    dest = _local_ip6(pair["dev_iface"])
+    dest = _local_ip6(_dev_iface(pair))
     if dest is None:  # a dev-host NIC without IPv6 is not a driver fault
         report.info[f"eth {label} v6 exthdr"] = (
             f"skipped: no global IPv6 on {pair['dev_iface']}"

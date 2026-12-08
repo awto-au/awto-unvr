@@ -12,6 +12,7 @@
   ./dev.py boot-next deploy-dtb tmp/dtb/unvr-fedora.dtb   # Fedora /boot/unvr.dtb (.prev kept)
   ./dev.py boot-next stage NAME --uimage F --dtb F --initrd F --bootargs '...' [--base DIR]
   ./dev.py boot-next cpu 2100 [--l2 4,4] [--reboot]   # ONE boot at 2100 MHz / L2 data,tag cycles (#29)
+  ./dev.py boot-next ddr 2133 [--default] [--reboot]  # DDR retrain in awto-uboot, one boot / every boot (#393); `ddr stock --default` clears
   ./dev.py boot-next cpu 2000 --default              # every boot; `cpu stock [--l2 stock] --default` clears
   ./dev.py boot-next cpu --l2 4,4                    # L2 latency only (one-shot)
 
@@ -71,7 +72,7 @@ def status(ip: str) -> int:
         f"{d['mtd']} crc_ok={d['crc_ok']} bootonce={env.get('bootonce', '-')} "
         f"bootdefault={env.get('bootdefault', '-')} bootcmd_in_sync={sync}"
     )
-    log(" ".join(f"{k}={env.get(k, '-')}" for k in bs.CPU_KEYS))
+    log(" ".join(f"{k}={env.get(k, '-')}" for k in bs.CPU_KEYS + bs.DDR_KEYS))
     cmdline = bs.ssh(ip, "cat /proc/cmdline").strip()
     prof = next(
         (w.split("=", 1)[1] for w in cmdline.split() if w.startswith("awto.profile=")),
@@ -125,12 +126,12 @@ def main() -> int:
     )
     ap.add_argument(
         "what",
-        help="status | sync-bootcmd | deploy-dtb | stage | cpu | fedora | <profile>",
+        help="status | sync-bootcmd | deploy-dtb | stage | cpu | ddr | fedora | <profile>",
     )
     ap.add_argument(
         "arg",
         nargs="?",
-        help="deploy-dtb: dtb path; stage: profile name; cpu: MHZ|stock",
+        help="deploy-dtb: dtb path; stage: profile name; cpu: MHZ|stock; ddr: RATE|stock",
     )
     ap.add_argument(
         "--l2", help="cpu: L2 RAM latency D,T[,S] (data, tag cycles) or stock"
@@ -154,6 +155,7 @@ def main() -> int:
     a = ap.parse_args()
     try:  # validate before touching the box
         cpu = bs.cpu_assigns(a.arg, a.l2, a.default) if a.what == "cpu" else []
+        ddr = bs.ddr_assigns(a.arg, a.default) if a.what == "ddr" else []
     except ValueError as e:
         log(f"FATAL: {e}")
         return 2
@@ -168,6 +170,8 @@ def main() -> int:
             deploy_dtb(ip, Path(a.arg))
         elif a.what == "cpu":
             env_set(ip, *cpu)
+        elif a.what == "ddr":
+            env_set(ip, *ddr)
         elif a.what == "stage":
             bs.stage_profile(
                 ip,
