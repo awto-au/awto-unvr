@@ -72,6 +72,21 @@ static const struct rate_ent rates[] = {
 
 #define NC AL_DDR_ADDRMAP_NC
 
+/* Stock S2 scheduler/perf values, read back from the 1866 dump (#393). */
+static struct al_ddr_init_cfg_perf stage_perf = {
+	.refresh_burst = 1,
+	.rdwr_idle_gap = 8,
+	.lpr_num_entries = 43,
+	.pageclose = AL_TRUE,
+	.pageclose_timer = 100,
+	.hpr_xact_run_length = 0x0f,
+	.hpr_max_starve = 0x10,
+	.lpr_xact_run_length = 0x0f,
+	.lpr_max_starve = 0x80,
+	.w_xact_run_length = 0x0f,
+	.w_max_starve = 0x80,
+};
+
 /* ea16 constants, doc §8. tmg rate fields are filled per rate. */
 static struct al_ddr_init_cfg cfg = {
 	.org = {
@@ -125,7 +140,7 @@ static struct al_ddr_init_cfg cfg = {
 		.training_en = AL_TRUE,
 		.phy_dll_en = AL_TRUE,
 	},
-	.perf = NULL,		/* HAL defaults */
+	.perf = &stage_perf,
 };
 
 static struct ddrtrain_params *P = &stage_params;

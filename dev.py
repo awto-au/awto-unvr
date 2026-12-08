@@ -1117,11 +1117,20 @@ def cmd_ddr_boot_sweep(extra: list[str]) -> int:
 
 @command(
     "dump DDRC/PHY/NB registers at awto-nas# and diff two dumps (#393, scripts/ddr-regdump.py)",
-    args="dump LABEL | diff A B",
+    args="dump LABEL [--here] | diff A B",
     kind="action",
 )
 def cmd_ddr_regdump(extra: list[str]) -> int:
     return _run_script("scripts/ddr-regdump.py", extra)
+
+
+@command(
+    "A/B memory bandwidth across DDR configs, one reboot per sample (#393, scripts/ddr-ab.py)",
+    args="CFG [CFG ...] [--rounds N]",
+    kind="action",
+)
+def cmd_ddr_ab(extra: list[str]) -> int:
+    return _run_script("scripts/ddr-ab.py", extra)
 
 
 @command(
