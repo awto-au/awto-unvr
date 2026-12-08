@@ -237,8 +237,7 @@ From linux-alpine-v2's reverse-engineering notes — not documented elsewhere:
 4. **ECAM** is at `0xfb600000` (1 MB); the 64 KB region at `0xfd810000` is DBI, not ECAM.
 5. `al,alpine-msix` node needs `interrupt-controller` + `#interrupt-cells` for `of_irq_init()`.
 6. `linux,pci-probe-only` must be in `/chosen` and `= <1>` (u32, not boolean).
-7. `iommu.passthrough=1` must be in **DTB bootargs**, not u-boot env — u-boot's
-   `setenv bootargs` overrides DTB.
+7. Bootargs come from the U-Boot env / profile (the DTB carries none); `iommu.passthrough=1` is a no-op without an SMMU (improvements-audit 3.1).
 8. **Shared MDIO** — all MACs share one physical bus; first port with `phy_exist`
    registers it, others reuse.
 9. **AT803X PHY needs `CONFIG_REGULATOR=y`** — otherwise `CONFIG_AT803X_PHY=y` is

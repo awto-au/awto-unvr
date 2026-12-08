@@ -15,7 +15,7 @@
  *
  * ea16-specific changes vs the port's ea1a DTS (see docs/linux-6.12-build.md for
  * the annotated diff + rationale):
- *   1. sysid ea1a -> ea16 in bootargs; add ubnthal.sysid=ea16.
+ *   1. sysid ea1a -> ea16 (bootargs now come from U-Boot).
  *   2. NAND controller ENABLED with this unit's 5-partition map.
  *   3. SPI-NOR partition map corrected to this unit's real layout (adds the
  *      "cksum" tail partition; config size 0xdff000; stock partition labels).
@@ -55,18 +55,7 @@
 	};
 
 	chosen {
-		/*
-		 * ea16 boots from NAND. For the first Linux bring-up we netboot a
-		 * uImage with an embedded initramfs, so no root= is needed here; a
-		 * later NAND/rootfs boot appends root= via the U-Boot bootargs.
-		 * iommu.passthrough=1 MUST live here AND in the U-Boot bootargs
-		 * (U-Boot's `setenv bootargs` overrides the DTB value at boot).
-		 *
-		 * panic=15 + reboot=cold match awto-uboot's CONFIG_BOOTARGS. This
-		 * line is only used when nothing overrides it - netboot, recovery -
-		 * which is exactly when nobody is watching to power-cycle it (#259).
-		 */
-		bootargs = "pci=pcie_bus_perf console=ttyS0,115200 sysid=ea16 ubnthal.sysid=ea16 reboot=cold panic=15 rw iommu.passthrough=1";
+		/* No bootargs: awto-uboot profiles / netboot.py always supply them (#16). */
 		stdout-path = "serial0:115200n8";
 		linux,pci-probe-only = <1>;
 	};
