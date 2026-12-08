@@ -9,7 +9,7 @@ so console=ttyS0,1500000 (#220) actually takes effect. Stock's compiled
 bootargs say 115200 and cannot be changed; they win on the direct-NAND path.
 
 Layout (NAND offsets):
-  awto-uboot @ 0x1300000  (start of the unused rootfs partition, 1 MiB span)
+  awto-uboot @ 0x1300000  (start of the unused rootfs partition, 2 MiB span)
   stock kernel @ 0x300000 is left intact, but is NOT a recovery path: that
   image is not genuine stock firmware and does not boot (#166). Recovery is
   netboot from stock, which needs working 1G.
@@ -59,9 +59,9 @@ TEXT_BASE = "0x01100000"
 STAGE = "0x02000000"
 
 U_NAND = "0x1300000"
-# 1 MiB: u-boot.bin is ~837 KB. NAND erase/write must be block-aligned and
-# this is the next block boundary above the binary.
-U_SPAN = "0x100000"
+# 2 MiB = the awto-uboot partition (#402): packed u-boot.bin is ~1.28 MB. NAND erase/write
+# must be block-aligned (0x40000); keep equal to PART_SIZE in flash-uboot-linux.py.
+U_SPAN = "0x200000"
 
 # Stock's bootcmd: pull awto-uboot out of NAND and enter it. `go` because
 # u-boot.bin is a raw image with no uImage header for bootm to parse.
@@ -92,7 +92,22 @@ def step(s, cmd, needle, limit, label):
     raise SystemExit(3)
 
 
+def set_bootcmd_only():
+    """Stock env only: bootcmd reads U_SPAN. Harmless with an older, smaller image (#402)."""
+    if not SOCK.exists():
+        sys.exit(f"console socket absent: {SOCK}")
+    s = _console.connect(timeout=0.1)
+    step(s, "", STOCK_PROMPT, 5, "at stock U-Boot prompt")
+    step(s, f"setenv bootcmd '{BOOTCMD}'", STOCK_PROMPT, 5, "set bootcmd")
+    step(s, "saveenv", "done", 15, "saveenv")
+    log(f"stock bootcmd now: {BOOTCMD}")
+    s.close()
+    return 0
+
+
 def main():
+    if "--bootcmd-only" in sys.argv:
+        return set_bootcmd_only()
     if not UBOOT_BIN.exists():
         sys.exit(f"no awto-uboot binary: {UBOOT_BIN} (run ./dev.py build-uboot)")
     size = UBOOT_BIN.stat().st_size

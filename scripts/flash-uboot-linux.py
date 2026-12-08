@@ -6,7 +6,7 @@
   ./dev.py flash-uboot-linux                 # plan + checks only
   ./dev.py flash-uboot-linux --go            # back up, erase, write, verify
 
-- Target = the mtd partition LABELLED awto-uboot, must be 1 MiB with 256 KiB erase blocks; refuses otherwise.
+- Target = the mtd partition LABELLED awto-uboot, must be 2 MiB with 256 KiB erase blocks; refuses otherwise.
 - Refuses unless: the image has a U-Boot banner, fits the partition, and no erase block in the partition is bad.
 - No CPU-clock condition: the 2000 MHz write failures were al_nand's FIFO bound (#320, fixed), not the clock (#29).
 - Backs up the current partition (box /root and tmp/flash-uboot-linux/) before erasing.
@@ -31,7 +31,7 @@ from _repo import REPO, make_log  # noqa: E402
 log = make_log("flash-uboot-linux")
 IMAGE = REPO / "tmp" / "uboot-build" / "u-boot.bin"
 LABEL = "awto-uboot"
-PART_SIZE, ERASE = 0x100000, 0x40000
+PART_SIZE, ERASE = 0x200000, 0x40000
 PAGE = 4096
 BOX = f"root@{WOOMERA_DATA_IP}"
 OUT = REPO / "tmp" / "flash-uboot-linux"

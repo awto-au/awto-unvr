@@ -839,21 +839,21 @@
 				label = "linux_kernel";
 			};
 
-			/* awto-uboot, 1 MiB, raw (#216). Stock's bootcmd does
-			 * `nand read 0x1100000 0x1300000 0x100000; go` from here.
+			/* awto-uboot, 2 MiB, raw (#216, #402). Stock's bootcmd does
+			 * `nand read 0x1100000 0x1300000 0x200000; go` from here.
 			 * Split out so it is not the first MiB of a ~1 GB partition
 			 * labelled "rootfs" (#208). Deliberately NOT read-only:
 			 * `mtd write` from Linux is the point of having the driver. */
 			partition@1300000 {
-				reg = <0x01300000 0x00100000>;
+				reg = <0x01300000 0x00200000>;
 				label = "awto-uboot";
 			};
 
-			/* Stock's squashfs root, less the awto-uboot MiB above. Unused:
+			/* Stock's squashfs root, less the awto-uboot 2 MiB above. Unused:
 			 * we boot ext4 from the SSD. bootargs root= target on stock only;
 			 * U-Boot never reads it. */
-			partition@1400000 {
-				reg = <0x01400000 0x3eb00000>;
+			partition@1500000 {
+				reg = <0x01500000 0x3ea00000>;
 				label = "rootfs";
 			};
 

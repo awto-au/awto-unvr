@@ -56,8 +56,8 @@ Tracking: #208 (driver), #268 (exec_op / references), #166 (recovery), #30 (layo
 | mtd0 | al_boot | 0x0 | 2 MiB | writeable |
 | mtd1 | device_tree | 0x200000 | 1 MiB | writeable |
 | mtd2 | linux_kernel | 0x300000 | 16 MiB | writeable |
-| mtd3 | awto-uboot | 0x1300000 | 1 MiB | writeable (DT: "deliberately NOT read-only") |
-| mtd4 | rootfs | 0x1400000 | 0x3eb00000 | writeable |
+| mtd3 | awto-uboot | 0x1300000 | 2 MiB | writeable (DT: "deliberately NOT read-only") |
+| mtd4 | rootfs | 0x1500000 | 0x3ea00000 | writeable |
 | mtd5 | chike | 0x3ff00000 | 1 MiB | writeable |
 | mtd6-13 | NOR | - | - | erasesize 0x1000 |
 
