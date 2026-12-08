@@ -1096,6 +1096,16 @@ def cmd_zero_fill(extra: list[str]) -> int:
 
 
 @command(
+    "repeat `ddrtrain RATE hold` from a fresh awto-uboot (power-cycle each run) and tally "
+    "PASS/FAIL/NO-RESULT (#393, scripts/ddrtrain-sweep.py)",
+    args="1866|2133|2400 [--runs N] [--mib N]",
+    kind="action",
+)
+def cmd_ddrtrain_sweep(extra: list[str]) -> int:
+    return _run_script("scripts/ddrtrain-sweep.py", extra)
+
+
+@command(
     "concurrent long-duration soak: iperf3 both al_eth ports + fio --direct=1 "
     "reads on every SATA and USB disk, all at once, sampling dmesg/ethtool/"
     "interrupts throughout - finds the faults that only appear under sustained "

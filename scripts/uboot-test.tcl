@@ -67,14 +67,13 @@ if {![step "setenv ethact alu_eth_1g" "awto-nas#" 6 "pin ethact to the 1G"]} { r
 # which held the console through the next step the first time the 1G actually
 # negotiated (2026-10-13). We tftp our own file below; a lease is all we want.
 if {![step "setenv autoload no" "awto-nas#" 6 "disable dhcp autoload"]} { return }
-# DHCP, not the $IPADDR static: that address is inside the lease pool and the
-# box has held it as a lease before, so ARP for it never resolved and every
-# transfer died at "ARP Retry count exceeded" (#252). A lease needs no
-# knowledge of the pool bounds. serverip is still ours - the DHCP server
-# hands out a gateway, not our tftpd.
-# Bound: a lease on a quiet LAN is well under 1s; 15s is ~15x and covers
-# CONFIG_NET_RETRY_COUNT=5. On expiry: STEP-FAILED names it.
-if {![step "dhcp" "DHCP client bound" 15 "get a DHCP lease"]} { return }
+# DHCP, not the $IPADDR static: static fails at tftp with no ARP reply (#252, re-tested 2026-12-08: 4 of 6 runs).
+# A lease takes ~7.5 s here (BOOTP rounds on a 1G link that is still negotiating); ~1 run in 2 exceeded the old
+# 15 s. Bound 20 s = 2.7x typical.
+# ~half of cold boots get no lease within 20 s (BOOTP unanswered; #399): the caller retries the whole landing
+if {![step "dhcp" "DHCP client bound" 20 "get a DHCP lease"]} { return }
+# the bound line is followed by more output; a command sent now loses its first char (#399)
+if {![step "" "awto-nas#" 10 "prompt after dhcp"]} { return }
 if {![step "setenv serverip $SERVERIP" "awto-nas#" 6 "set serverip"]} { return }
 # 0x1100000 is the RUNNING bootloader's load/entry (nor-boot-chain.md:56)
 # AND our CONFIG_TEXT_BASE - must run there, cannot be written there.
@@ -109,4 +108,9 @@ if {[info exists WANTSHA]} {
     }
     puts "verified: running awto-$WANTSHA"
 }
+# the fresh image counts down its own autoboot after `go`; a key during the countdown stops it
+# (2 s countdown + SATA/USB scan = ~13 s to Linux, so a later command lands in Linux)
+catch {expect "Hit any key" 6}
+if {![step "" "awto-nas#" 6 "stop the fresh image's autoboot"]} { return }
+if {![step "setenv bootdelay -1" "awto-nas#" 6 "no autoboot on the fresh image"]} { return }
 puts "=== LIVE at awto-nas# — fresh build on hardware, box is yours to test ==="
