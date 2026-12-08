@@ -1,0 +1,107 @@
+{
+  "timestamp": "2026-12-09T09:20:25+11:00",
+  "commit": "5004459",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-11fc3c4+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-11fc3c4+, al_eth_1g vermagic=7.4.0-rc6-perf-11fc3c4+ running=7.4.0-rc6-perf-11fc3c4+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": false,
+      "detail": "enp0s2 rx_errors 0->1"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "3 line(s): [ 2960.851756] al_eth_10g 0000:00:02.0 enp0s2: Link is Down"
+    },
+    {
+      "name": "eth 1G host->box",
+      "ok": true,
+      "detail": "448 Mbits/sec"
+    },
+    {
+      "name": "eth 1G box->host",
+      "ok": true,
+      "detail": "946 Mbits/sec"
+    },
+    {
+      "name": "eth 1G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 1G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "3.02 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "1.98 Gbits/sec"
+    },
+    {
+      "name": "eth 10G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 10G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 78222 iops, xor0 20000 tests 0 fail 67097 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 161 fail 18 iops, xor0 300 tests 258 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "eth 1G host->box": 448.0,
+    "eth 1G box->host": 946.0,
+    "eth 10G host->box": 3020.0,
+    "eth 10G box->host": 1980.0,
+    "dma dma0chan0 copy iops": 78222.46,
+    "dma dma0chan0 xor iops": 67096.53
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-11fc3c4+"
+  },
+  "all_ok": false
+}
