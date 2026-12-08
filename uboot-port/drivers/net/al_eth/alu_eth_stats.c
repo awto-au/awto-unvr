@@ -18,6 +18,7 @@
 
 #include <command.h>
 #include <errno.h>
+#include <pci.h>
 #include <stdio.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
@@ -266,7 +267,7 @@ int alu_eth_stats_show(int port)
 	 * in directly and al_eth_adapter_init() (which configures hardware) is
 	 * never called. */
 	memset(&a, 0, sizeof(a));
-	a.rev_id = AL_ETH_REV_ID_2;
+	dm_pci_read_config8(regs.dev, PCI_REVISION_ID, &a.rev_id);
 	a.udma_regs_base = regs.udma;
 	a.ec_regs_base = (struct al_ec_regs __iomem *)regs.ec;
 	a.mac_regs_base = (struct al_eth_mac_regs __iomem *)regs.mac;

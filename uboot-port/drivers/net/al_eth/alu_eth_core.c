@@ -284,14 +284,15 @@ static int alu_eth_flr(struct udevice *dev, struct alu_eth_priv *priv)
  * assert against NO_COMP_UPDATE. The ring only held descriptor content, which
  * the TX path never reads. */
 static void alu_eth_q_params(struct al_udma_q_params *p, uintptr_t base,
-			     unsigned int sdesc_slot, int cdesc_slot)
+			     unsigned int sdesc_slot, int cdesc_slot,
+			     u8 rev_id)
 {
 	uintptr_t sdesc = base + sdesc_slot * ALU_ETH_Q_DESCS_SIZE;
 
 	memset(p, 0, sizeof(*p));
 	p->size = ALU_ETH_DESCS_PER_Q;
 	p->cdesc_size = ALU_ETH_CDESC_SIZE;
-	p->adapter_rev_id = AL_ETH_REV_ID_2;
+	p->adapter_rev_id = rev_id;
 	p->desc_base = (union al_udma_desc *)sdesc;
 	p->desc_phy_base = sdesc;
 
@@ -344,9 +345,21 @@ int alu_eth_core_init(struct udevice *dev, struct alu_eth_priv *priv)
 	uintptr_t base = (uintptr_t)priv->desc_block;
 	struct al_eth_adapter_params ap;
 	struct al_udma_q_params txp, rxp;
+	u8 rev_id;
 	int rc;
 
 	priv->regdumped = false;
+
+	/* The HAL branches on rev_id: the 10G function is PCI rev 3 (1G: rev 2) and
+	 * rev 3 gets the MAC<->EC async FIFO bring-up. Hardcoding 2 left TX packets
+	 * parked in the EC forwarder (#407). */
+	dm_pci_read_config8(dev, PCI_REVISION_ID, &rev_id);
+	priv->rev_id = rev_id;
+	if (rev_id < AL_ETH_REV_ID_2 || rev_id > AL_ETH_REV_ID_3) {
+		dev_err(dev, "unsupported eth rev_id %u\n", rev_id);
+		return -ENODEV;
+	}
+
 	rc = alu_eth_flr(dev, priv);
 	if (rc) {
 		dev_err(dev, "FLR failed: %d\n", rc);
@@ -354,7 +367,7 @@ int alu_eth_core_init(struct udevice *dev, struct alu_eth_priv *priv)
 	}
 
 	memset(&ap, 0, sizeof(ap));
-	ap.rev_id = AL_ETH_REV_ID_2;		/* Alpine V2 basic */
+	ap.rev_id = rev_id;
 	ap.udma_id = 0;
 	ap.enable_rx_parser = 0;
 	ap.udma_regs_base = priv->udma_regs;
@@ -380,8 +393,8 @@ int alu_eth_core_init(struct udevice *dev, struct alu_eth_priv *priv)
 	 * tracking stays on: it is the only latch for a failed M2S read. */
 	alu_eth_unit_adapter_setup(dev, true);
 
-	alu_eth_q_params(&txp, base, 0, -1);	/* TX: no completion ring, as Linux */
-	alu_eth_q_params(&rxp, base, 2, 3);
+	alu_eth_q_params(&txp, base, 0, -1, rev_id);	/* TX: no completion ring, as Linux */
+	alu_eth_q_params(&rxp, base, 2, 3, rev_id);
 
 	/* al_eth_queue_enable() is a HAL stub that always returns -EPERM; the
 	 * queue is live after queue_config(). The old glue called it and

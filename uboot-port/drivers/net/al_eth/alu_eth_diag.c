@@ -266,7 +266,7 @@ int alu_eth_diag_show(int port)
 	 * the fields the link paths read are filled in directly and
 	 * al_eth_adapter_init() (which configures hardware) is never called. */
 	memset(&a, 0, sizeof(a));
-	a.rev_id = AL_ETH_REV_ID_2;
+	dm_pci_read_config8(regs.dev, PCI_REVISION_ID, &a.rev_id);
 	a.udma_regs_base = regs.udma;
 	a.ec_regs_base = (struct al_ec_regs __iomem *)regs.ec;
 	a.mac_regs_base = (struct al_eth_mac_regs __iomem *)regs.mac;
