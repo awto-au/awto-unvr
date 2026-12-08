@@ -1,4 +1,13 @@
-# U-Boot al_eth TX: what is ruled out, and what is not (#253)
+# U-Boot al_eth 10G TX: SOLVED 2026-12-09 (#407), history below (#253)
+
+- **Root cause: U-Boot hardcoded `rev_id = AL_ETH_REV_ID_2` for both ports; the 10G function is PCI rev 3** (1G is rev 2).
+- The HAL's `rev_id > AL_ETH_REV_ID_2` branch in `al_eth_mac_config()` (10GbE_Serial) brings up the MAC<->EC async FIFO (`gen_v3.tx_afifo_cfg_*`, `afifo_ctrl`, ...). Never ran, so TX sat in the EC forwarder (`tfw_out=0`) and no completion arrived.
+- Found by diffing the Linux regdump header (`mac_mode=3 rev=3`) against U-Boot's constructor, then `lspci` rev 03.
+- Fix: `a543d0b`, read `PCI_REVISION_ID` per port. Proof: `tmp/logs/uboot-10g-tx-fixed-20261209.log` (ping + 2x tftpboot over 10G, `tfw_out == tfw_in == tmi_out_to_mac`, no timeout or stop failure).
+- Lesson: every "identical to Linux" comparison above used the same HAL with a different `rev_id` input; compare inputs, not just register values.
+- The sections below are the history of the dead ends; the "Not yet tested" list is obsolete.
+
+# (history) U-Boot al_eth TX: what is ruled out, and what is not (#253)
 
 **Read this before touching snoop, SMCC, axcache, ROB, cache maintenance, FLR or
 buffer placement in `uboot-port/drivers/net/al_eth/`.** Snoop alone has been
