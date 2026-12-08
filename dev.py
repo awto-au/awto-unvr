@@ -1106,6 +1106,16 @@ def cmd_ddrtrain_sweep(extra: list[str]) -> int:
 
 
 @command(
+    "boot-to-Linux sweep at a DDR rate: land + boot N times, tally retrain/login/link-down/dmesg "
+    "(#393, scripts/ddr-boot-sweep.py)",
+    args="1866|2133|2400 [--runs N] [--limit-s S]",
+    kind="action",
+)
+def cmd_ddr_boot_sweep(extra: list[str]) -> int:
+    return _run_script("scripts/ddr-boot-sweep.py", extra)
+
+
+@command(
     "concurrent long-duration soak: iperf3 both al_eth ports + fio --direct=1 "
     "reads on every SATA and USB disk, all at once, sampling dmesg/ethtool/"
     "interrupts throughout - finds the faults that only appear under sustained "
