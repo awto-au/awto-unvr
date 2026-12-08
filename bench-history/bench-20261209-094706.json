@@ -1,0 +1,51 @@
+{
+  "timestamp": "2026-12-09T09:47:06+11:00",
+  "commit": "82af786-dirty",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-336de68+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-336de68+, al_eth_1g vermagic=7.4.0-rc6-perf-336de68+ running=7.4.0-rc6-perf-336de68+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "2 line(s): [   33.194828] al_eth_10g 0000:00:02.0 enp0s2: Link is Down"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-336de68+"
+  },
+  "all_ok": false
+}
