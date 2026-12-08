@@ -110,7 +110,8 @@ if {[info exists WANTSHA]} {
 }
 # the fresh image counts down its own autoboot after `go`; a key during the countdown stops it
 # (2 s countdown + SATA/USB scan = ~13 s to Linux, so a later command lands in Linux)
-catch {expect "Hit any key" 6}
+# 15 s: a ddr_mhz retrain before the countdown adds ~5 s (stage + unpack + 2nd U-Boot start, #393)
+catch {expect "Hit any key" 15}
 if {![step "" "awto-nas#" 6 "stop the fresh image's autoboot"]} { return }
 if {![step "setenv bootdelay -1" "awto-nas#" 6 "no autoboot on the fresh image"]} { return }
 puts "=== LIVE at awto-nas# — fresh build on hardware, box is yours to test ==="
