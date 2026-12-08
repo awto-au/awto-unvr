@@ -101,37 +101,8 @@
 	};
 
 	soc {
-		/*
-		 * Internal PCIe — hosts AHCI SATA, Ethernet, Crypto, DMA.
-		 * Uses the Alpine internal PCIe driver (pcie-al-internal.c) which
-		 * configures AXI sub-master snoop registers for cache-coherent DMA.
-		 * Not required to reach a serial shell; needed for SATA/al_dma.
-		 */
+		/* AHCI EP stubs for the internal PCIe (node in alpine-v2.dtsi). */
 		pci@fbc00000 {
-			compatible = "annapurna-labs,alpine-internal-pcie";
-			dma-coherent;
-			/*
-			 * Restores upstream alpine-v2.dtsi's AHCI INTx map (#55) -
-			 * we had none at all, worse than upstream. al_eth/al_dma/
-			 * al_ssm still have no entry here (upstream doesn't either)
-			 * and still log "of_irq_parse_pci failed rc=-22" at probe -
-			 * benign, MSI-X only (msi-parent = &msix). NOT silenced: the
-			 * PCI_FIXUP_HEADER quirk that used to claim this was retired
-			 * to debris/patches/ (#206 - dev->pin = 0 is a no-op, since
-			 * pci_assign_irq() re-reads the pin from hardware). #55.
-			 *
-			 * Re-applied (#131) after #130's UBSAN crash was proven
-			 * unrelated: reverting both this and the PCI quirk did NOT
-			 * stop the crash, and the console log shows the same crash
-			 * signature hours before either change was ever made today.
-			 * Root cause is a pre-existing race in al_eth_probe(), not
-			 * this DT node - see #131.
-			 */
-			#interrupt-cells = <1>;
-			interrupt-map-mask = <0xf800 0 0 7>;
-			interrupt-map = <0x4000 0 0 1 &gic GIC_SPI 53 IRQ_TYPE_LEVEL_HIGH>,
-					<0x4800 0 0 1 &gic GIC_SPI 54 IRQ_TYPE_LEVEL_HIGH>;
-
 			/*
 			 * DT stubs for the two integrated AHCI EPs, matched by
 			 * devfn (pci_set_of_node). Stock ahci.c reads nothing
@@ -158,11 +129,9 @@
 			};
 		};
 
-		/* MSI-X controller — al,alpine-msix is the mainline compatible. */
 		msix: msix@fbe00000 {
-			compatible = "al,alpine-msix";
-			interrupt-controller;
-			#interrupt-cells = <1>;
+			al,msi-base-spi = <160>;
+			al,msi-num-spis = <160>;
 		};
 
 		/* Thermal sensor */
@@ -515,111 +484,6 @@
 			compatible = "annapurna-labs,al-eth";
 			reg = <0x00 0xfc300000 0x00 0x1000>;
 			interrupts = <GIC_SPI 64 IRQ_TYPE_LEVEL_HIGH>;
-			status = "disabled";
-		};
-
-		/*
-		 * External PCIe port 0 — xHCI USB 3.0 host (ASMedia).
-		 * On ea16 there is no eMMC behind it, but the port is still present
-		 * (front USB / Bluetooth). Left enabled; harmless if nothing attached.
-		 */
-		pcie_ext0: pcie@fd800000 {
-			compatible = "amazon,al-alpine-v2-pcie";
-			device_type = "pci";
-			reg = <0x00 0xfd800000 0x00 0x10000>,
-			      <0x00 0xfb600000 0x00 0x100000>;
-			reg-names = "controller", "config";
-			dma-coherent;
-			#address-cells = <3>;
-			#size-cells = <2>;
-			#interrupt-cells = <1>;
-			interrupt-parent = <&gic>;
-			interrupt-map-mask = <0x00 0x00 0x00 0x07>;
-			interrupt-map = <0x00 0x00 0x00 0x01
-					 &gic 0 41 IRQ_TYPE_LEVEL_HIGH>;
-			msi-parent = <&msix>;
-			ranges = <0x02000000 0x00 0xc0010000
-				  0x00 0xc0010000 0x00 0x7ff0000>,
-				 <0x01000000 0x00 0x00010000
-				  0x00 0xc0000000 0x00 0x10000>;
-			bus-range = <0x00 0xff>;
-			linux,pci-domain = <1>;
-			status = "okay";
-		};
-
-		/* External PCIe ports 1-3 — disabled on UNVR */
-		pcie_external1: pcie@fd820000 {
-			compatible = "pci-host-ecam-generic";
-			device_type = "pci";
-			reg = <0x00 0xfd820000 0x00 0x20000>;
-			reg-names = "ecam";
-			dma-coherent;
-			#address-cells = <3>;
-			#size-cells = <2>;
-			#interrupt-cells = <1>;
-			interrupt-parent = <&gic>;
-			interrupt-map-mask = <0x00 0x00 0x00 0x07>;
-			interrupt-map = <0x00 0x00 0x00 0x01
-					 &gic 0 42 IRQ_TYPE_LEVEL_HIGH>;
-			msi-parent = <&msix>;
-			cfg-space-offset = <0x2000>;
-			ranges = <0x00000000 0x00 0xfb700000
-				  0x00 0xfb700000 0x00 0x100000>,
-				 <0x01000000 0x00 0x00020000
-				  0x00 0xc8000000 0x00 0x10000>,
-				 <0x02000000 0x00 0xc8010000
-				  0x00 0xc8010000 0x00 0x7ff0000>;
-			bus-range = <0x00 0xff>;
-			status = "disabled";
-		};
-
-		pcie_external2: pcie@fd840000 {
-			compatible = "pci-host-ecam-generic";
-			device_type = "pci";
-			reg = <0x00 0xfd840000 0x00 0x20000>;
-			reg-names = "ecam";
-			dma-coherent;
-			#address-cells = <3>;
-			#size-cells = <2>;
-			#interrupt-cells = <1>;
-			interrupt-parent = <&gic>;
-			interrupt-map-mask = <0x00 0x00 0x00 0x07>;
-			interrupt-map = <0x00 0x00 0x00 0x01
-					 &gic 0 43 IRQ_TYPE_LEVEL_HIGH>;
-			msi-parent = <&msix>;
-			cfg-space-offset = <0x2000>;
-			ranges = <0x00000000 0x00 0xfb800000
-				  0x00 0xfb800000 0x00 0x100000>,
-				 <0x01000000 0x00 0x00030000
-				  0x00 0xd0000000 0x00 0x10000>,
-				 <0x02000000 0x00 0xd0010000
-				  0x00 0xd0010000 0x00 0x7ff0000>;
-			bus-range = <0x00 0xff>;
-			status = "disabled";
-		};
-
-		pcie_external3: pcie@fd900000 {
-			compatible = "pci-host-ecam-generic";
-			device_type = "pci";
-			reg = <0x00 0xfd900000 0x00 0x20000>;
-			reg-names = "ecam";
-			dma-coherent;
-			#address-cells = <3>;
-			#size-cells = <2>;
-			#interrupt-cells = <1>;
-			interrupt-parent = <&gic>;
-			interrupt-map-mask = <0x00 0x00 0x00 0x07>;
-			interrupt-map = <0x00 0x00 0x00 0x01
-					 &gic 0 44 IRQ_TYPE_LEVEL_HIGH>;
-			msi-parent = <&msix>;
-			cfg-space-offset = <0x2000>;
-			ranges = <0x00000000 0x00 0xfb900000
-				  0x00 0xfb900000 0x00 0x100000>,
-				 <0x01000000 0x00 0x00040000
-				  0x00 0xd8000000 0x00 0x10000>,
-				 <0x02000000 0x00 0xd8010000
-				  0x00 0xd8010000 0x00 0x7ff0000>;
-			bus-range = <0x00 0xff>;
 			status = "disabled";
 		};
 
@@ -1052,4 +916,9 @@
 	 * Verified on hardware (#69): boot logs "clocksource: arm,sp804".
 	 */
 	clock-names = "apb_pclk";
+};
+
+/* External PCIe port 0: xHCI USB 3.0 (front USB); ports 1-3 unused. */
+&pcie_ext0 {
+	status = "okay";
 };
