@@ -360,6 +360,31 @@ static int do_ddrtrain(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
 	return ddrtrain_run(rate, l, hold, mib, resume);
 }
 
+/*
+ * Arch counter rate for the running NB PLL. CNTFRQ is written once by al_boot for the strap
+ * rate and EL2 cannot rewrite it; the counter itself ticks at NB ch0 / (1 + SCALE) (#393).
+ * Scaled from CNTFRQ against the strap setup (VCO 2800 MHz, ch0 div 3, SCALE 15).
+ */
+#define NB_SYSCNT_CONTROL	0xf0071000UL
+#define STRAP_VCO_MHZ		2800UL
+#define STRAP_CH0_DIV		3UL
+#define STRAP_SCALE		15UL
+
+unsigned long al_nb_timer_hz(void)
+{
+	u32 s0 = readl(NBPLL_BASE);
+	unsigned long vco = 100UL * ((s0 & 0x1fff) + 1) / (((s0 >> 16) & 0x3f) + 1) /
+			    (((s0 >> 24) & 0xf) + 1);
+	unsigned long div = readl(NBPLL_BASE + 0x20) & 0x7ff;
+	unsigned long scale = (readl(NB_SYSCNT_CONTROL) >> 8) & 0xff;
+	u64 frq;
+
+	asm volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+	if (!div)
+		return frq;
+	return frq * vco * STRAP_CH0_DIV * (STRAP_SCALE + 1) / (div * STRAP_VCO_MHZ * (scale + 1));
+}
+
 /* NB PLL setup_0 (NF/NR/OD, relock bit masked) -> DDR rate; 0 = not one of ours. */
 static unsigned int ddr_rate_now(void)
 {

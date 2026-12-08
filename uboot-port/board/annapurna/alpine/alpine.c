@@ -673,8 +673,12 @@ U_BOOT_CMD(aldiag, 1, 0, do_aldiag,
  * it before any manual usb/pci command, not just at bootm time (#140). */
 static void al_ccu_early_coherency_enable(void);
 
+unsigned long al_nb_timer_hz(void);	/* al_ddr/ddrtrain_cmd.c (#393) */
+
 int board_init(void)
 {
+	/* After a boot-time DDR retrain CNTFRQ is stale; U-Boot's timers follow the real rate. */
+	gd->arch.timer_rate_hz = al_nb_timer_hz();
 	/* #140: dump before anything else runs, so it shows vendor's state as
 	 * inherited (link already trained, target-bus/snoop/etc as vendor left
 	 * them) - not state our own bring-up already altered. */
@@ -970,12 +974,31 @@ static void al_ccu_early_coherency_enable(void)
 	al_ccu_write_coherency(AL_CCU_BASE, 1);
 }
 
+/* Linux arch timer: DT clock-frequency wins over the stale CNTFRQ after a DDR retrain (#393). */
+static void al_dt_timer_fixup(void *blob)
+{
+	unsigned long hz = al_nb_timer_hz();
+	u64 frq;
+	int off;
+
+	asm volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+	if (hz == frq)
+		return;
+	off = fdt_node_offset_by_compatible(blob, -1, "arm,armv8-timer");
+	if (off < 0 || fdt_setprop_u32(blob, off, "clock-frequency", hz)) {
+		printf("timer: clock-frequency %lu NOT set in the DTB (node %d)\n", hz, off);
+		return;
+	}
+	printf("timer: DTB clock-frequency = %lu (CNTFRQ %llu)\n", hz, frq);
+}
+
 int ft_board_setup(void *blob, struct bd_info *bd)
 {
 	int off;
 	u64 base;
 	u32 iocc;
 
+	al_dt_timer_fixup(blob);
 	off = fdt_node_offset_by_compatible(blob, -1, AL_CCU_COMPAT);
 	if (off < 0) {
 		printf("al-ccu: no '%s' node in this DTB, skipping bootm-time fixup\n",
