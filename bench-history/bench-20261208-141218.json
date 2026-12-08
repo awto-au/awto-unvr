@@ -1,0 +1,96 @@
+{
+  "timestamp": "2026-12-08T14:12:18+11:00",
+  "commit": "2be1d7b",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-72daf02+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-72daf02+, al_eth_1g vermagic=7.4.0-rc6-perf-72daf02+ running=7.4.0-rc6-perf-72daf02+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "3 line(s): [   64.159970] al_eth_10g 0000:00:02.0 enp0s2: Link is Down"
+    },
+    {
+      "name": "eth 1G",
+      "ok": false,
+      "detail": "iperf3 failed (rc=1): iperf3: error - unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: No route to host\n"
+    },
+    {
+      "name": "eth 10G",
+      "ok": false,
+      "detail": "iperf3 failed (rc=1): iperf3: error - unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: No route to host\n"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "538.1 MB/s (32.0MB in 0.06s)"
+    },
+    {
+      "name": "sata sda",
+      "ok": true,
+      "detail": "37.2 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "44.2 MB/sec"
+    },
+    {
+      "name": "sata sdd",
+      "ok": false,
+      "detail": "/dev/sdd: No such file or directory"
+    },
+    {
+      "name": "usb sdb",
+      "ok": false,
+      "detail": "ssh call timed out after 30s - if this was the crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry"
+    },
+    {
+      "name": "dma",
+      "ok": true,
+      "detail": "SKIPPED: no dma0chan0 (al_dma not loaded?): ssh: connect to host 192.168.25.41 port 22: No route to host"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "crypto xts(aes) [xts-aes-ce]": 538.0569623084742,
+    "sata sda": 37.25,
+    "sata sdc": 44.22
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-72daf02+",
+    "eth 1G v6 exthdr": "skipped: no global IPv6 on br-2c8cac723da0",
+    "eth 10G v6 exthdr": "skipped: no global IPv6 on br-2c8cac723da0"
+  },
+  "all_ok": false
+}
