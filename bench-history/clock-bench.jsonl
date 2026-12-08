@@ -24,3 +24,16 @@
 {"t": "2026-12-08T21:46:54+1100", "label": "ab-2133-1", "timer": "timer running at 66.66MHz", "read1": 6525, "write1": 8217, "copy1": 7424, "read4": 9174, "write4": 15070, "copy4": 8783}
 {"t": "2026-12-08T21:48:39+1100", "label": "ab-1866-2", "timer": "timer running at 58.33MHz", "read1": 6116, "write1": 8136, "copy1": 6950, "read4": 8680, "write4": 13791, "copy4": 8269}
 {"t": "2026-12-08T21:50:09+1100", "label": "ab-2133-2", "timer": "timer running at 66.66MHz", "read1": 6494, "write1": 8168, "copy1": 7424, "read4": 9164, "write4": 15255, "copy4": 8784}
+{"t": "2026-12-08T21:56:23+1100", "label": "real2133-1", "timer": "timer running at 66.66MHz", "read1": 8241, "write1": 8152, "copy1": 7673, "read4": 10476, "write4": 14108, "copy4": 9196}
+{"t": "2026-12-08T21:56:27+1100", "label": "real2133-2", "timer": "timer running at 66.66MHz", "read1": 8271, "write1": 8205, "copy1": 7737, "read4": 10532, "write4": 13726, "copy4": 8983}
+{"t": "2026-12-08T21:56:31+1100", "label": "real2133-3", "timer": "timer running at 66.66MHz", "read1": 8339, "write1": 8227, "copy1": 7778, "read4": 10956, "write4": 16570, "copy4": 9870}
+{"t": "2026-12-08T21:56:38+1100", "label": "real2133-sn1", "setting": "'mhz': 2000.0", "int64": 1376.51, "matrixprod": 30.39, "cache-l2": 247711.29, "memrate": 101.33, "cpu4-all": 581.47}
+{"t": "2026-12-08T21:57:41+1100", "label": "real2133-sn3", "setting": "ssh: connect to host 192.168.25.41 port 22: No route to host", "int64": null, "matrixprod": null, "cache-l2": null, "memrate": null, "cpu4-all": null}
+{"t": "2026-12-08T21:58:03+1100", "label": "real2133-sn4", "setting": "'mhz': 2000.0", "int64": 1374.2, "matrixprod": 30.2, "cache-l2": 221622.27, "memrate": 99.96, "cpu4-all": 532.13}
+{"t": "2026-12-08T21:58:20+1100", "label": "real2133-sn5", "setting": "'mhz': 2000.0", "int64": 1375.16, "matrixprod": 30.24, "cache-l2": 202405.01, "memrate": 101.74, "cpu4-all": 568.33}
+{"t": "2026-12-08T21:58:36+1100", "label": "real2133-sn6", "setting": "'mhz': 2000.0", "int64": 1381.11, "matrixprod": 30.62, "cache-l2": 247360.54, "memrate": 101.41, "cpu4-all": 565.74}
+{"t": "2026-12-08T21:59:47+1100", "label": "stock-sn1", "setting": "'mhz': 2000.0", "int64": 1373.2, "matrixprod": 30.35, "cache-l2": 224358.11, "memrate": 98.61, "cpu4-all": 512.04}
+{"t": "2026-12-08T22:00:03+1100", "label": "stock-sn2", "setting": "'mhz': 2000.0", "int64": 1375.17, "matrixprod": 30.89, "cache-l2": 249123.61, "memrate": 101.44, "cpu4-all": 566.22}
+{"t": "2026-12-08T22:00:20+1100", "label": "stock-sn3", "setting": "'mhz': 2000.0", "int64": 1382.5, "matrixprod": 30.66, "cache-l2": 228957.91, "memrate": 100.67, "cpu4-all": 564.66}
+{"t": "2026-12-08T22:00:37+1100", "label": "stock-sn4", "setting": "'mhz': 2000.0", "int64": 1379.84, "matrixprod": 30.61, "cache-l2": 209233.04, "memrate": 101.76, "cpu4-all": 564.83}
+{"t": "2026-12-08T22:00:53+1100", "label": "stock-mem", "timer": "timer running at 58.33MHz", "read1": 8124, "write1": 8237, "copy1": 7255, "read4": 9940, "write4": 12807, "copy4": 8601}
