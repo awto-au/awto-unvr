@@ -30,9 +30,9 @@ Lazy SHA-256 of every file on woomera's data filesystems, stored in the file's o
 
 ## Staying out of the way
 - Unit: `Nice=19`, `IOSchedulingClass=idle`, `IOWeight=1`, `CPUWeight=1` (bfq honours the cgroup weight).
-- Pressure back-off: every 100 files walked, before each file read and every 32 MiB read, `/proc/pressure/io` `some avg10` is checked; above 10 % the scan pauses, polling every 2 s, until it drops.
+- Pressure back-off: every 100 files walked, before each file read and every 1 MiB read, `/proc/pressure/io` `some avg10` is checked; above 10 % the scan pauses, polling every 2 s, until it drops.
   - Pauses are bounded by the pass budget: budget gone while paused → pass ends, work resumes next pass.
-  - The same check ends a read in progress once the budget is gone: overrun past the deadline ≤ 32 MiB read + one stat.
+  - The same check ends a read in progress once the budget is gone: overrun past the deadline ≤ 1 MiB read + one stat.
   - The scan's own stalls count in `some`, so a lone scan runs at a low duty cycle; deliberate.
   - Heartbeat records `pauses` and `paused_s`.
 - Run window `--window HH:MM-HH:MM` local time (default `off`: hash any time, the I/O-pressure back-off yields to other work; Dan 2026-12-02).
@@ -42,10 +42,10 @@ Lazy SHA-256 of every file on woomera's data filesystems, stored in the file's o
 |---|---|---|
 | Budget per pass | 600 s | bounded pass; resumable |
 | Gap between passes | 5 min after a pass ends | `OnUnitInactiveSec` |
-| `TimeoutStartSec` | 720 s | 1.2 × budget; overrun bounded by one 32 MiB gate step |
+| `TimeoutStartSec` | 720 s | 1.2 × budget; overrun bounded by one 1 MiB gate step |
 | Settle window | 600 s | files being copied in are not read back while written |
 | Pressure threshold | 10 % `some avg10` | ≥ 1 s of every 10 s stalled = other users on the disks |
-| Pressure gate | 32 MiB read / 100 files walked | check often enough to yield, rarely enough to cost nothing |
+| Pressure gate | 1 MiB read / 100 files walked | check often enough to yield, rarely enough to cost nothing |
 | Pause poll | 2 s | kernel refreshes PSI averages every 2 s |
 | Re-verify age | 90 days (`--reverify-days`) | each file re-read about once a quarter |
 | Stall threshold | 2 × (budget + gap) = 30 min | heartbeat older than this = not running |

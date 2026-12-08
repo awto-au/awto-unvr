@@ -153,3 +153,33 @@ def test_pressure_expiry_before_reading_is_not_a_stuck_file(root, tmp_path):
             clock=clock,
         )
         assert hb["skipped_long"] == 0
+
+
+def test_eio_on_reverify_is_suspect(root, tmp_path, fake_xattrs, monkeypatch):
+    """btrfs csum failure (EIO) on a hashed file is flagged, not just counted (#396)."""
+    f = mk(root, "a", b"original")
+    run(root, tmp_path)
+    fake_xattrs[(str(f), fhc.A_VERIFIED)] = str(int(time.time()) - 100 * DAY).encode()
+
+    def eio(path, gate=None):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(fhc, "hash_file", eio)
+    hb = run(root, tmp_path)
+    assert hb["suspect_count"] == 1
+    assert hb["suspects"][0]["got"] == "unreadable"
+
+
+def test_unlistable_dir_counted_as_error(root, tmp_path, monkeypatch):
+    """A directory scandir cannot list counts in errors (#396)."""
+    mk(root, "a")
+    (root / "d").mkdir()
+    real = os.scandir
+
+    def scandir(p):
+        if str(p).endswith("/d"):
+            raise PermissionError(13, "denied")
+        return real(p)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert run(root, tmp_path)["errors"] == 1

@@ -15,6 +15,7 @@ Schema, throttling, resume cursor, re-verify and request spool: docs/file-hash-c
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -48,8 +49,9 @@ SKIP_DIRS = {"#recycle", ".tools", ".snapshots"}
 # Files being copied in must not be read back while written; 10 min covers a long copy of one file.
 SETTLE_S = 600
 CHUNK = 1 << 20
-# Pressure is checked every 32 MiB of reading (~0.3 s at 100 MB/s): fast enough to yield, cheap enough to ignore.
-GATE_BYTES = 32 << 20
+# Deadline + pressure checked every 1 MiB: a starved idle-class read (<1 MB/s) still reaches the deadline gate in
+# ~1 s steps; the /proc/pressure read per MiB is noise next to the read itself (#396).
+GATE_BYTES = 1 << 20
 # PSI "some avg10" in %: >= 1 s of every 10 s with a task stalled on I/O means someone else is using the disks.
 # The scan's own stalls count too, so a lone scan settles at a low duty cycle; never slowing transfers wins.
 PSI_PAUSE_ABOVE = 10.0
@@ -67,7 +69,7 @@ STATE_DIR = Path("/var/lib/awto-filehash")
 FILESYSTEMS = {"mirror": "/srv/mirror", "single": "/srv/single"}
 # Timer fires 5 min after a pass ends; pass budget 10 min -> a healthy cycle is <= 15 min.
 BUDGET_S = 600
-TIMEOUT_S = 720  # 1.2 x budget: past the deadline a pass does at most one 32 MiB gate step + one stat
+TIMEOUT_S = 720  # 1.2 x budget: past the deadline a pass does at most one 1 MiB gate step + one stat
 INTERVAL_S = BUDGET_S + 300
 # Worst case for a request: a pass just started (<= TIMEOUT_S), then the 5 min gap, then the next pass serves it.
 WAIT_MAX_S = TIMEOUT_S + 300
@@ -158,6 +160,11 @@ def hash_file(path: str, gate=None) -> str:
                 break
             h.update(chunk)
             done += len(chunk)
+            if (
+                done % (32 << 20) == 0
+            ):  # keep the 8 TB sequential read out of the page cache (#396)
+                os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
     return h.hexdigest()
 
 
@@ -268,12 +275,13 @@ def walk_key(rel: str) -> tuple:
     return tuple((1, p) for p in parts[:-1]) + ((0, parts[-1]),)
 
 
-def walk(root: str, after: str | None = None):
-    """Non-directory entries under root in a fixed order; only those after `after` (root-relative)."""
-    yield from _walk(root, (), walk_key(after) if after else None)
+def walk(root: str, after: str | None = None, on_error=None):
+    """Non-directory entries under root in a fixed order; only those after `after` (root-relative).
+    on_error() is called once per directory that cannot be listed."""
+    yield from _walk(root, (), walk_key(after) if after else None, on_error)
 
 
-def _walk(d: str, prefix: tuple, ck: tuple | None):
+def _walk(d: str, prefix: tuple, ck: tuple | None, on_error=None):
     files, dirs = [], []
     try:
         with os.scandir(d) as it:
@@ -288,6 +296,8 @@ def _walk(d: str, prefix: tuple, ck: tuple | None):
                     dirs.append(e.name)
     except OSError as e:
         log(f"{d}: {e}")
+        if on_error is not None:
+            on_error()
         return
     for name in sorted(files):
         if ck is None or prefix + ((0, name),) > ck:
@@ -299,7 +309,7 @@ def _walk(d: str, prefix: tuple, ck: tuple | None):
             if p < ck:
                 continue  # whole subtree sorts before the cursor: not even listed
             sub = None
-        yield from _walk(os.path.join(d, name), p, sub)
+        yield from _walk(os.path.join(d, name), p, sub, on_error)
 
 
 def describe(path: str, now: float | None = None) -> dict:
@@ -329,7 +339,22 @@ def hash_and_record(path: str, gate, suspects: dict) -> str:
     """Read path and update xattrs. Returns hashed | verified | suspect | settling."""
     st = os.lstat(path)
     attrs = read_attrs(path)
-    digest = hash_file(path, gate)
+    try:
+        digest = hash_file(path, gate)
+    except OSError as e:
+        # btrfs csum failure surfaces as EIO: on a file we already hashed it is the strongest bitrot signal (#396)
+        if e.errno != errno.EIO or attrs is None or is_stale(st, attrs):
+            raise
+        suspects[path] = {
+            "path": path,
+            "stored": attrs["sha256"],
+            "got": "unreadable",
+            "mtime_ns": st.st_mtime_ns,
+            "size": st.st_size,
+            "detected": int(time.time()),
+        }
+        log(f"SUSPECT {path}: stored {attrs['sha256']} read failed: {e}")
+        return "suspect"
     st2 = os.lstat(path)
     if (
         st2.st_mtime_ns != st.st_mtime_ns
@@ -597,7 +622,9 @@ def scan(
 
     last = None  # last path finished this pass
     stopped = False
-    for path in walk(root, cur["cursor"]):
+    for path in walk(
+        root, cur["cursor"], lambda: hb.__setitem__("errors", hb["errors"] + 1)
+    ):
         try:
             if clock() > deadline:
                 raise BudgetExpired()
