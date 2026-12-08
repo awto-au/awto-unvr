@@ -1308,6 +1308,14 @@ def cmd_build_dtb(extra: list[str]) -> int:
 
 
 @command(
+    "dtschema-validate the board DTB against kernel bindings (scripts/dtbs-check.py)",
+    kind="action",
+)
+def cmd_dtbs_check(extra: list[str]) -> int:
+    return _run_script("scripts/dtbs-check.py", extra)
+
+
+@command(
     "what awto-uboot boots next: one-shot or default boot profile (/boot/awto/<name>) "
     "set from Linux over ssh, no console needed (scripts/boot-next.py)",
     args="status | fedora | <profile> [--default] [--reboot] | sync-bootcmd | deploy-dtb F | stage NAME ...",
