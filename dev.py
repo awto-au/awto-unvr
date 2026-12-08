@@ -1116,6 +1116,15 @@ def cmd_ddr_boot_sweep(extra: list[str]) -> int:
 
 
 @command(
+    "dump DDRC/PHY/NB registers at awto-nas# and diff two dumps (#393, scripts/ddr-regdump.py)",
+    args="dump LABEL | diff A B",
+    kind="action",
+)
+def cmd_ddr_regdump(extra: list[str]) -> int:
+    return _run_script("scripts/ddr-regdump.py", extra)
+
+
+@command(
     "concurrent long-duration soak: iperf3 both al_eth ports + fio --direct=1 "
     "reads on every SATA and USB disk, all at once, sampling dmesg/ethtool/"
     "interrupts throughout - finds the faults that only appear under sustained "
