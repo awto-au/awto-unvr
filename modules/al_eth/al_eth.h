@@ -235,6 +235,7 @@ struct al_eth_ring {
 	struct net_device *netdev;
 	struct al_udma_q_params	q_params;
 	u8 empty_rx_queue;	/* RX only: consecutive empty looks by the watchdog */
+	u16 tx_comp_carry;	/* acked tx descs of a packet not yet whole (#379) */
 	u8 stuck_ticks;		/* consecutive watchdog ticks: vector masked, NAPI idle */
 	unsigned int vector_stalls; /* times the watchdog re-polled a stuck vector */
 

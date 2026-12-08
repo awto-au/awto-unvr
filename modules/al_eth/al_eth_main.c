@@ -2834,6 +2834,8 @@ static int al_eth_rtnl_lock_w_flags_check(struct al_eth_adapter *adapter)
 	return 0;
 }
 
+static void al_eth_set_rx_mode(struct net_device *netdev);
+
 static void al_eth_reset_task(struct work_struct *work)
 {
 	struct al_eth_adapter *adapter;
@@ -2852,6 +2854,9 @@ static void al_eth_reset_task(struct work_struct *work)
 		if (rc)
 			netdev_err(adapter->netdev, "%s: reset failed to bring interface back up (rc %d)\n",
 				   __func__, rc);
+		else
+			/* up() rebuilt the MAC table with unicast+broadcast only (#379) */
+			al_eth_set_rx_mode(adapter->netdev);
 	}
 	rtnl_unlock();
 }
@@ -3106,6 +3111,7 @@ al_eth_setup_tx_resources(struct al_eth_adapter *adapter, int qid)
 
 	tx_ring->next_to_use = 0;
 	tx_ring->next_to_clean = 0;
+	tx_ring->tx_comp_carry = 0;
 	return 0;
 }
 
@@ -3645,6 +3651,8 @@ al_eth_tx_poll(struct napi_struct *napi, int budget)
 	}
 	dev_dbg(&adapter->pdev->dev, "tx_poll: q %d total completed descs %x\n",
 		qid, total_done);
+	/* comp_tx_get() already acked these; a packet cut mid-way keeps its share */
+	total_done += tx_ring->tx_comp_carry;
 	next_to_clean = tx_ring->next_to_clean;
 	txq = netdev_get_tx_queue(adapter->netdev, qid);
 
@@ -3688,6 +3696,8 @@ al_eth_tx_poll(struct napi_struct *napi, int budget)
 		total_done -= tx_info->tx_descs;
 		next_to_clean = AL_ETH_TX_RING_IDX_NEXT(tx_ring, next_to_clean);
 	}
+
+	tx_ring->tx_comp_carry = total_done;
 
 	netdev_tx_completed_queue(txq, tx_pkt, tx_bytes);
 
