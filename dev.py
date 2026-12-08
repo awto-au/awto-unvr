@@ -475,6 +475,39 @@ def cmd_console_attach(_extra: list[str]) -> int:
     return 1
 
 
+# Same terminal list as awto-unifi-us48 scripts/console.py.
+_TERMINALS = (
+    ("ptyxis", lambda t: ["--new-window", "--title", t, "--"]),
+    ("gnome-terminal", lambda t: [f"--title={t}", "--"]),
+    ("konsole", lambda t: ["-p", f"tabtitle={t}", "-e"]),
+)
+
+
+@command("open a titled terminal window attached to the console", kind="action")
+def cmd_console_window(extra: list[str]) -> int:
+    if not _console_pid() and cmd_console([]) != 0:
+        return 1
+    for name, argv in _TERMINALS:
+        exe = shutil.which(name)
+        if exe:
+            subprocess.Popen(
+                [
+                    exe,
+                    *argv("woomera console"),
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "console-attach",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            log(f"opened {name} window (Ctrl-] detaches; tio keeps running)")
+            return 0
+    log("no terminal emulator found (ptyxis/gnome-terminal/konsole)", "ERROR")
+    return 1
+
+
 # Keyword tokens for --raw sends (control bytes you can't type as an arg).
 _RAW_TOKENS = {
     "CR": b"\r",
