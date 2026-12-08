@@ -83,15 +83,22 @@ def canon(path: Path) -> list[str]:
             if k in ("phandle", "linux,phandle") or (k == "status" and v == b"okay\0"):
                 continue
             spec = PHANDLE_PROPS.get(k)
-            if spec is None and (k.endswith("gpios") or k.endswith("-supply") or k in GPIO_STRIDE3):
+            if spec is None and (
+                k.endswith("gpios") or k.endswith("-supply") or k in GPIO_STRIDE3
+            ):
                 spec = (0, 3) if not k.endswith("-supply") else (0, 1)
             if spec and len(v) % 4 == 0 and v:
                 w = list(struct.unpack(f">{len(v) // 4}I", v))
                 off, stride = spec
-                idx = range(len(w)) if stride == 1 else (
-                    [0] if stride is None else range(off, len(w), stride)
+                idx = (
+                    range(len(w))
+                    if stride == 1
+                    else ([0] if stride is None else range(off, len(w), stride))
                 )
-                words = [f"<{ph[w[j]]}>" if j in idx and w[j] in ph else f"{w[j]:#x}" for j in range(len(w))]
+                words = [
+                    f"<{ph[w[j]]}>" if j in idx and w[j] in ph else f"{w[j]:#x}"
+                    for j in range(len(w))
+                ]
                 out.append(f"  {k} = {' '.join(words)}")
             else:
                 out.append(f"  {k} = {v.hex()}")
