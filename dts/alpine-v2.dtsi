@@ -84,7 +84,26 @@
 		cpu_on = <0x84000003>;
 	};
 
+	/* Fixed clocks; rates from the stock live DTB (docs/hw-reference). */
+	refclk: refclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+	};
+
 	sbclk: sbclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <500000000>;
+	};
+
+	nbclk: nbclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <933333000>;
+	};
+
+	cpuclk: cpuclk {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <1000000>;
@@ -150,6 +169,41 @@
 			msi-controller;
 			al,msi-base-spi = <160>;
 			al,msi-num-spis = <160>;
+		};
+
+		/* Service blocks: no board choice, always present. */
+		ccu: ccu@f0090000 {
+			compatible = "annapurna-labs,al-ccu";
+			reg = <0x0 0xf0090000 0x0 0x10000>;
+			io_coherency = <1>;
+		};
+
+		nb_service: nb-service@f0070000 {
+			compatible = "annapurna-labs,al-nb-service",
+				     "al,alpine-sysfabric-service", "syscon";
+			reg = <0x0 0xf0070000 0x0 0x10000>;
+			interrupts = <GIC_SPI 96 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 98 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 99 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		/* PBS also holds the pad pinmux (set by U-Boot; no mainline driver binds it). */
+		pbs: pbs@fd8a8000 {
+			compatible = "annapurna-labs,al-pbs", "al,alpine-pbs";
+			reg = <0x0 0xfd8a8000 0x0 0x1000>;
+			interrupts = <GIC_SPI 0 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		serdes: serdes@fd8c0000 {
+			compatible = "annapurna-labs,al-serdes";
+			reg = <0x0 0xfd8c0000 0x0 0x2400>;
+		};
+
+		/* Second compatible is what drivers/edac/al_mc_edac.c matches (#208). */
+		mc: memory-controller@f0080000 {
+			compatible = "annapurna-labs,alpine-mc", "amazon,al-mc-edac";
+			reg = <0x0 0xf0080000 0x0 0x10000>;
 		};
 
 		io-bus@fc000000 {

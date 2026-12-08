@@ -165,56 +165,6 @@
 			#interrupt-cells = <1>;
 		};
 
-		/* ----------------------------------------------------------------
-		 * Nodes below are NOT in mainline alpine-v2.dtsi.
-		 * ---------------------------------------------------------------- */
-
-		/* CCU (Cache Coherency Unit) */
-		ccu: ccu@f0090000 {
-			compatible = "annapurna-labs,al-ccu";
-			reg = <0x00 0xf0090000 0x00 0x10000>;
-			io_coherency = <1>;
-		};
-
-		/* NB Service (system fabric, error reporting) */
-		nb_service: nb-service@f0070000 {
-			compatible = "annapurna-labs,al-nb-service",
-				     "al,alpine-sysfabric-service", "syscon";
-			reg = <0x00 0xf0070000 0x00 0x10000>;
-			interrupts = <GIC_SPI 96 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 98 IRQ_TYPE_LEVEL_HIGH>,
-				     <GIC_SPI 99 IRQ_TYPE_LEVEL_HIGH>;
-		};
-
-		/*
-		 * PBS (Peripheral Bus System) @ fd8a8000. This same block also
-		 * holds the SoC pad pinmux: pinmux is set by U-Boot before Linux
-		 * (dt-gaps M2) and no mainline driver binds it, so there is no
-		 * separate pinctrl@fd8a8000 node (it would duplicate this unit
-		 * address). Add an alpine-pinctrl child here if a mainline pinctrl
-		 * driver ever lands.
-		 */
-		pbs: pbs@fd8a8000 {
-			compatible = "annapurna-labs,al-pbs", "al,alpine-pbs";
-			reg = <0x00 0xfd8a8000 0x00 0x1000>;
-			interrupts = <GIC_SPI 0 IRQ_TYPE_LEVEL_HIGH>;
-		};
-
-		/* SerDes configuration block */
-		serdes: serdes@fd8c0000 {
-			compatible = "annapurna-labs,al-serdes";
-			reg = <0x00 0xfd8c0000 0x00 0x2400>;
-		};
-
-		/* Memory controller. Both compatibles: the vendor DTS string plus
-		 * the one drivers/edac/al_mc_edac.c actually matches - with only the
-		 * vendor string, EDAC_AL_MC builds but never binds (#208). */
-		mc: memory-controller@f0080000 {
-			compatible = "annapurna-labs,alpine-mc", "amazon,al-mc-edac";
-			reg = <0x00 0xf0080000 0x00 0x10000>;
-		};
-
 		/* Thermal sensor */
 		thermal: thermal@fd860a00 {
 			compatible = "annapurna-labs,al-thermal", "al,alpine-thermal";
@@ -1071,14 +1021,6 @@
 	ahci-led-triggers {
 		compatible = "awto,ahci-port-led-triggers";
 	};
-};
-
-/*
- * Override sbclk from the DTSI (placeholder 1 MHz) to the real 500 MHz SB clock.
- * Critical for UART baud, timers and I2C timing.
- */
-&sbclk {
-	clock-frequency = <500000000>;
 };
 
 /* UART0: serial console (ttyS0 @ 115200) */
