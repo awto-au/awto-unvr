@@ -18,7 +18,7 @@ _head:
 	.balign	0x40
 	.globl	stage_params
 stage_params:				/* +0x40, written by U-Boot after the copy */
-	.space	0x40
+	.space	0x80
 
 _start:
 	msr	daifset, #0xf

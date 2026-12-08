@@ -539,8 +539,15 @@ def build():
         return 1
     if build_ddrtrain_stage() != 0:
         return 1
+    # Pass A: no payload. Pass B: A packed inside (what `ddr_mhz` unpacks after the retrain).
+    payload = Path(BUILDDIR) / "board/annapurna/alpine/al_ddr/ddrtrain_payload.lzma"
+    payload.write_bytes(b"")
     rc = run(["make", o, f"-j{NPROC}"])
     binp = os.path.join(BUILDDIR, "u-boot.bin")
+    if rc == 0 and os.path.exists(binp):
+        raw = ddrtrain_stage.pack_payload(Path(binp), payload)
+        log(f"payload: {raw} B packed to {payload.stat().st_size} B; pass B")
+        rc = run(["make", o, f"-j{NPROC}"])
     if rc == 0 and os.path.exists(binp):
         log(f"BUILD OK: u-boot.bin = {os.path.getsize(binp)} bytes")
     else:

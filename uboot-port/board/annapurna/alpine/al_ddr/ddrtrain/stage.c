@@ -11,6 +11,7 @@
 #include "al_hal_ddr_init.h"
 #include "al_hal_nb_regs.h"
 #include "ddrtrain_params.h"
+#include "lzma_dec.h"
 #include "stage_lib.h"
 
 extern struct ddrtrain_params stage_params;
@@ -147,10 +148,13 @@ static void pll_show(const char *what)
 		  rd(NBPLL_BASE + NBPLL_CH_PAIR0));
 }
 
+static void resume(void) __attribute__((noreturn));
 static void finish(int pass) __attribute__((noreturn));
 static void finish(int pass)
 {
 	st_printf("ddrtrain: RESULT %s @ DDR4-%u\n", pass ? "PASS" : "FAIL", P->rate);
+	if (pass && (P->flags & DDRTRAIN_FLAG_RESUME))
+		resume();
 	if (P->flags & DDRTRAIN_FLAG_HOLD) {
 		st_wdt_stop();
 		st_printf("ddrtrain: hold - watchdog stopped; power-cycle to recover\n");
@@ -158,6 +162,31 @@ static void finish(int pass)
 	}
 	st_printf("ddrtrain: resetting via SP805\n");
 	st_wdt_reset_now();
+}
+
+/* Retrained: put the EL3 agent back (DRAM lost it), unpack the next U-Boot, enter it. */
+static void resume(void)
+{
+	volatile uint64_t *a = (volatile uint64_t *)0;
+	const volatile uint64_t *s = (const volatile uint64_t *)(uintptr_t)P->agent_src;
+	uint64_t t0 = st_ticks();
+	unsigned int i;
+	int err;
+
+	for (i = 0; i < P->agent_len / 8; i++)
+		a[i] = s[i];
+	err = lzma_decode((uint8_t *)(uintptr_t)P->image_dst, P->image_len,
+			  (const uint8_t *)(uintptr_t)P->payload_src, P->payload_len,
+			  (void *)(uintptr_t)P->work, st_wdt_pet);
+	st_printf("ddrtrain: agent %u B restored, image %u B unpacked rc %d in %llu us\n",
+		  P->agent_len, P->image_len, err, (unsigned long long)st_ticks_to_us(st_ticks() - t0));
+	if (err)
+		finish(0);
+	st_printf("ddrtrain: entering %08x\n", P->image_dst);
+	st_wdt_stop();
+	asm volatile("dsb sy; ic iallu; dsb sy; isb" ::: "memory");
+	((void (*)(unsigned long))(uintptr_t)P->image_dst)(0);
+	st_hang();
 }
 
 /* Vendor al_pll_freq_set_v1 + al_pll_channel_div_set(ch0, div, reset=0, apply=1). */

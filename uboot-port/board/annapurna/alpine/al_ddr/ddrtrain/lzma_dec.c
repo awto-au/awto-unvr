@@ -11,6 +11,7 @@
 #define PB		2
 #define PROB_INIT	1024
 #define TOP		(1U << 24)
+#define PET_BYTES	0x10000	/* pet hook period, output bytes */
 
 struct len_dec {
 	uint16_t choice, choice2, low[16][8], mid[16][8], high[256];
@@ -112,11 +113,12 @@ static void init_probs(uint16_t *p, size_t n)
 		*p++ = PROB_INIT;
 }
 
-int lzma_decode(uint8_t *dst, size_t dstlen, const uint8_t *src, size_t srclen, void *work)
+int lzma_decode(uint8_t *dst, size_t dstlen, const uint8_t *src, size_t srclen, void *work,
+		void (*pet)(void))
 {
 	struct probs *pr = work;
 	struct rc r;
-	size_t pos = 0;
+	size_t pos = 0, next_pet = PET_BYTES;
 	uint32_t rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0;
 	unsigned int state = 0, i;
 
@@ -137,6 +139,10 @@ int lzma_decode(uint8_t *dst, size_t dstlen, const uint8_t *src, size_t srclen, 
 		unsigned int ps = pos & ((1U << PB) - 1);
 		size_t len;
 
+		if (pet && pos >= next_pet) {
+			pet();
+			next_pet += PET_BYTES;
+		}
 		if (!bit(&r, &pr->is_match[(state << 4) + ps])) {
 			unsigned int prev = pos ? dst[pos - 1] : 0, sym = 1;
 			uint16_t *lp = pr->literal + 0x300 * (prev >> (8 - LC));

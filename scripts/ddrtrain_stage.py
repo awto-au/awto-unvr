@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import lzma
 import shutil
 import struct
 import subprocess
@@ -28,7 +29,7 @@ LOCATIONS = {
     "eth": (0xF2200000, 416 * 1024),
     "ll": (0xF2000000, 256 * 1024),
 }
-STACK = 32 * 1024
+STACK = 12 * 1024  # SRAM budget: stage + packed U-Boot + agent snapshot share 416 KiB
 HDR_MAGIC = 0x54445741  # ddrtrain_params.h DDRTRAIN_HDR_MAGIC
 
 # Generic HAL headers copied next to the stage shim: quoted includes search the
@@ -41,7 +42,7 @@ HAL_SRCS = (
     "al_hal_ddr.c",
     "al_hal_sys_fabric_utils.c",
 )
-STAGE_SRCS = ("start.S", "stage.c", "stage_lib.c")
+STAGE_SRCS = ("start.S", "stage.c", "stage_lib.c", "lzma_dec.c")
 
 CFLAGS = [
     "-O2",
@@ -52,6 +53,7 @@ CFLAGS = [
     "-nostdinc",
     "-fno-pic",
     "-fno-pie",
+    "-fno-delete-null-pointer-checks",  # the agent snapshot is DRAM address 0
     "-fno-stack-protector",
     "-fno-common",
     "-ffunction-sections",
@@ -171,3 +173,20 @@ def build(objdir: Path, workdir: Path, log: Callable[[str], None]) -> dict[str, 
         )
         sizes[loc] = mem
     return sizes
+
+
+def pack_payload(image: Path, out: Path) -> int:
+    """LZMA-alone pack of the payload-less U-Boot (lc=3 lp=0 pb=2: what lzma_dec.c decodes)."""
+    filt = [
+        {
+            "id": lzma.FILTER_LZMA1,
+            "preset": 9 | lzma.PRESET_EXTREME,
+            "lc": 3,
+            "lp": 0,
+            "pb": 2,
+            "dict_size": 1 << 20,
+        }
+    ]
+    raw = image.read_bytes()
+    out.write_bytes(lzma.compress(raw, format=lzma.FORMAT_ALONE, filters=filt))
+    return len(raw)

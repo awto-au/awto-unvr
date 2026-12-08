@@ -1002,10 +1002,12 @@ int ft_board_setup(void *blob, struct bd_info *bd)
  * reuses it. Verified: SMCC 0x110 -> 0x3 on all 6 internal devices (#74).
  */
 void al_cpupll_boot_apply(void);	/* al_cpupll.c (#29) */
+void al_ddrtrain_boot_apply(void);	/* al_ddr/ddrtrain_cmd.c (#393) */
 
 int board_late_init(void)
 {
-	/* Clock/L2 env first: before PCI enumeration and any DMA (#29). */
+	/* DDR retrain first (it reboots into the unpacked U-Boot), then clock/L2 env (#29). */
+	al_ddrtrain_boot_apply();
 	al_cpupll_boot_apply();
 	al_pcie_snoop_fix();
 	/*

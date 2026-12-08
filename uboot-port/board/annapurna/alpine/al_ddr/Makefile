@@ -13,7 +13,8 @@ obj-y += ddrtrain_cmd.o ddrtrain_blob.o
 # dir before the make; missing bins fail the build here, not at run time.
 AFLAGS_ddrtrain_blob.o += -DDDRTRAIN_BIN_ETH=\"$(obj)/ddrtrain_stage_eth.bin\"
 AFLAGS_ddrtrain_blob.o += -DDDRTRAIN_BIN_LL=\"$(obj)/ddrtrain_stage_ll.bin\"
-$(obj)/ddrtrain_blob.o: $(obj)/ddrtrain_stage_eth.bin $(obj)/ddrtrain_stage_ll.bin
+AFLAGS_ddrtrain_blob.o += -DDDRTRAIN_PAYLOAD=\"$(obj)/ddrtrain_payload.lzma\"
+$(obj)/ddrtrain_blob.o: $(obj)/ddrtrain_stage_eth.bin $(obj)/ddrtrain_stage_ll.bin $(obj)/ddrtrain_payload.lzma
 
 # The HAL is multi-SoC via AL_DEV_ID; pin the whole subset to Alpine V2 (AL-324)
 # so the header aliases al_ddr_* -> _al_ddr_* and only the V2 struct layout /

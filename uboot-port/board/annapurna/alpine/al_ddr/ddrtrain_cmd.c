@@ -10,6 +10,7 @@
  */
 
 #include <command.h>
+#include <env.h>
 #include <cpu_func.h>
 #include <irq_func.h>
 #include <net-common.h>
@@ -26,6 +27,7 @@ void al_eth_flr_all(void);	/* alpine.c */
 
 extern const char ddrtrain_stage_eth[], ddrtrain_stage_eth_end[];
 extern const char ddrtrain_stage_ll[], ddrtrain_stage_ll_end[];
+extern const char ddrtrain_payload[], ddrtrain_payload_end[];
 
 /* eth0 unit adapter (al_hal_unit_adapter_regs.h) + big-SRAM enable (al_dram_margins.c:71-77). */
 #define ETH0_ADAPTER		0xfc000000UL
@@ -60,6 +62,15 @@ extern const char ddrtrain_stage_ll[], ddrtrain_stage_ll_end[];
 #define DDRTRAIN_STALL_MS	375
 /* SP805 rate measurement window: 1 ms of arch-counter udelay (CNTFRQ is correct here). */
 #define WDT_MEASURE_US		1000
+
+/*
+ * Boot-time retrain (ddr_mhz): SRAM holds stage | packed U-Boot | agent snapshot.
+ * Agent = al_boot's EL3 code at 0x1000 (copy size 0x5e18, boot-select.md); page 0 rides along.
+ */
+#define AGENT_SNAP_LEN		0x7000UL
+#define LZMA_HDR_SIZE_OFF	5		/* .lzma header: u64 unpacked size */
+#define LZMA_WORK_ADDR		0x00800000UL	/* DRAM scratch for the unpacker's probs */
+#define UBOOT_LOAD_ADDR		0x01100000UL	/* CONFIG_TEXT_BASE */
 
 #define MEMTEST_BASE		0x01000000ULL	/* 16 MiB: clear of the EL3 agent at 0x1000 */
 #define MEMTEST_DEF_MIB		4
@@ -221,7 +232,8 @@ static void wdt_arm(unsigned int hz, unsigned int stall_ms)
 	writel(0x3, w + SP805_CONTROL);	/* INTEN | RESEN; left unlocked for the stage */
 }
 
-static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hold, unsigned int mib)
+static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hold, unsigned int mib,
+			bool resume)
 {
 	unsigned long len = l->img_end - l->img;
 	u64 link = hdr64(l->img, DDRTRAIN_HDR_BASE_OFF);
@@ -235,6 +247,9 @@ static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hol
 		.memtest_mib = mib,
 		.memtest_base = MEMTEST_BASE,
 	};
+	unsigned long payload_len = ddrtrain_payload_end - ddrtrain_payload;
+	unsigned long payload_off = ALIGN(mem, 8), agent_off = 0;
+	u64 image_len = 0;
 	unsigned int magic;
 	unsigned long i;
 	void (*entry)(void) = (void (*)(void))l->base;
@@ -244,6 +259,23 @@ static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hol
 		printf("ddrtrain: bad %s image: magic %08x link %llx image %llu/%lu footprint %llu/%lu\n",
 		       l->name, magic, link, image, len, mem, l->size);
 		return CMD_RET_FAILURE;
+	}
+	if (resume) {
+		memcpy(&image_len, ddrtrain_payload + LZMA_HDR_SIZE_OFF, sizeof(image_len));
+		agent_off = ALIGN(payload_off + payload_len, 8);
+		if (agent_off + AGENT_SNAP_LEN > l->size || !image_len) {
+			printf("ddrtrain: SRAM layout: stage %llu + payload %lu + agent %lu > %lu B\n", mem,
+			       payload_len, AGENT_SNAP_LEN, l->size);
+			return CMD_RET_FAILURE;
+		}
+		p.flags |= DDRTRAIN_FLAG_RESUME;
+		p.payload_src = l->base + payload_off;
+		p.payload_len = payload_len;
+		p.image_dst = UBOOT_LOAD_ADDR;
+		p.image_len = image_len;
+		p.agent_src = l->base + agent_off;
+		p.agent_len = AGENT_SNAP_LEN;
+		p.work = LZMA_WORK_ADDR;
 	}
 	printf("ddrtrain: DDR4-%u via %s SRAM @%08lx: image %llu B, footprint %llu of %lu B\n",
 	       rate, l->name, l->base, image, mem, l->size);
@@ -258,6 +290,15 @@ static int ddrtrain_run(unsigned int rate, const struct ddrtrain_loc *l, int hol
 
 	if (sram_open(l) || sram_copy(l->base, l->img, ALIGN(image, 8)))
 		return CMD_RET_FAILURE;
+
+	if (resume) {
+		/* Agent from DRAM through a variable pointer: the source is address 0. */
+		volatile uintptr_t agent_base = 0;
+
+		if (sram_copy(l->base + payload_off, ddrtrain_payload, ALIGN(payload_len, 8)) ||
+		    sram_copy(l->base + agent_off, (const char *)agent_base, AGENT_SNAP_LEN))
+			return CMD_RET_FAILURE;
+	}
 
 	p.wdt_hz = wdt_measure();
 	printf("ddrtrain: SP805 WDOGCLK %u Hz; stall reset after %u ms\n", p.wdt_hz,
@@ -286,6 +327,7 @@ static int do_ddrtrain(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
 	const struct ddrtrain_loc *l = &locs[0];
 	unsigned int rate, mib = MEMTEST_DEF_MIB;
 	int i, hold = 0;
+	bool resume = false;
 
 	if (argc < 2)
 		return CMD_RET_USAGE;
@@ -303,6 +345,8 @@ static int do_ddrtrain(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
 	for (i = 2; i < argc; i++) {
 		if (!strcmp(argv[i], "hold")) {
 			hold = 1;
+		} else if (!strcmp(argv[i], "resume")) {
+			resume = true;
 		} else if (!strcmp(argv[i], "mib") && i + 1 < argc) {
 			mib = dectoul(argv[++i], NULL);
 			if (mib > MEMTEST_MAX_MIB)
@@ -313,14 +357,94 @@ static int do_ddrtrain(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
 			return CMD_RET_USAGE;
 		}
 	}
-	return ddrtrain_run(rate, l, hold, mib);
+	return ddrtrain_run(rate, l, hold, mib, resume);
+}
+
+/* NB PLL setup_0 (NF/NR/OD, relock bit masked) -> DDR rate; 0 = not one of ours. */
+static unsigned int ddr_rate_now(void)
+{
+	u32 s0 = readl(NBPLL_BASE) & 0x7fffffff;
+
+	switch (s0) {
+	case 0x1b: return 1866;
+	case 0x1f: return 2133;
+	case 0x17: return 2400;
+	default: return 0;
+	}
+}
+
+static int env_save_or_fail(const char *what)
+{
+	if (env_save()) {
+		printf("ddrtrain: saveenv FAILED (%s) - not retraining\n", what);
+		return -1;
+	}
+	return 0;
+}
+
+/*
+ * ddr_mhz / ddr_mhz_once (docs/boot-select.md). The packed copy of this U-Boot is only in the
+ * first-pass image, so the unpacked second pass cannot retrain again.
+ * ddr_attempt marks a retrain in flight: seen with the rate not reached = it failed (reset back
+ * to stock), skip once instead of looping.
+ */
+void al_ddrtrain_boot_apply(void)
+{
+	const char *once = env_get("ddr_mhz_once"), *keep = env_get("ddr_mhz");
+	const char *att = env_get("ddr_attempt"), *src = once ? once : keep;
+	unsigned int cur = ddr_rate_now(), want, tried;
+	char buf[8];
+
+	printf("ddrtrain: DDR %u MT/s (NB PLL setup_0 %08x)\n", cur, readl(NBPLL_BASE));
+	if (att) {
+		tried = dectoul(att, NULL);
+		env_set("ddr_attempt", NULL);
+		if (once)
+			env_set("ddr_mhz_once", NULL);
+		if (env_save_or_fail("clear ddr_attempt"))
+			return;
+		if (tried == cur) {
+			printf("ddrtrain: retrain to %u MT/s done\n", cur);
+			return;
+		}
+		printf("ddrtrain: retrain to %u MT/s did not complete - skipping this boot\n", tried);
+		return;
+	}
+	if (!src)
+		return;
+	want = dectoul(src, NULL);
+	strlcpy(buf, src, sizeof(buf));
+	printf("ddrtrain: ddr_mhz%s=%s\n", once ? "_once" : "", buf);
+	if (once) {
+		env_set("ddr_mhz_once", NULL);
+		if (env_save_or_fail("clear ddr_mhz_once"))
+			return;
+	}
+	if (want == cur || (want != 2133 && want != 2400)) {
+		if (want != cur && want != 1866)
+			printf("ddrtrain: ddr_mhz '%s' not 1866/2133/2400 - ignored\n", buf);
+		return;
+	}
+	if (ddrtrain_payload_end - ddrtrain_payload < 64) {
+		printf("ddrtrain: no packed U-Boot in this image - cannot retrain\n");
+		return;
+	}
+	snprintf(buf, sizeof(buf), "%u", want);
+	env_set("ddr_attempt", buf);
+	if (env_save_or_fail("set ddr_attempt"))
+		return;
+	ddrtrain_run(want, &locs[0], 0, MEMTEST_DEF_MIB, true);
+	/* Only returns on a setup failure; the stage never came back. */
+	env_set("ddr_attempt", NULL);
+	env_save();
 }
 
 U_BOOT_CMD(ddrtrain, 6, 0, do_ddrtrain,
 	   "DDR retrain from on-chip SRAM, milestone 1 (#393) - destroys DRAM, ends in reset",
 	   "regs                 - SRAM gate regs (eth0 adapter, PBS LL PASW), NB PLL, CNTFRQ\n"
 	   "ddrtrain probe eth|ll         - open the SRAM, write/read one word per 4 KiB\n"
-	   "ddrtrain 1866|2133|2400 [eth|ll] [hold] [mib N]\n"
+	   "ddrtrain 1866|2133|2400 [eth|ll] [hold] [mib N] [resume]\n"
 	   "    - retrain at that rate from eth (default) or LL SRAM, BIST + N MiB memtest\n"
 	   "      (default 4, max 256), print RESULT PASS/FAIL, then SP805 reset;\n"
-	   "      hold = stop the watchdog and spin instead (power-cycle to recover)");
+	   "      hold = stop the watchdog and spin instead (power-cycle to recover);\n"
+	   "      resume = on PASS restore the EL3 agent and boot the packed U-Boot (needs eth)");

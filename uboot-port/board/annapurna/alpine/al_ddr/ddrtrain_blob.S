@@ -22,3 +22,12 @@ ddrtrain_stage_ll:
 	.incbin	DDRTRAIN_BIN_LL
 	.balign	8
 ddrtrain_stage_ll_end:
+
+/* Packed copy of the U-Boot without this payload (scripts/uboot-build.py); empty in pass 1 of the build. */
+	.balign	8
+	.globl	ddrtrain_payload
+	.globl	ddrtrain_payload_end
+ddrtrain_payload:
+	.incbin	DDRTRAIN_PAYLOAD
+	.balign	8
+ddrtrain_payload_end:

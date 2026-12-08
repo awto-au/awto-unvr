@@ -13,7 +13,9 @@
 /* lc=3 lp=0 pb=2 only (scripts/ddrtrain_stage.py compresses with these). */
 #define LZMA_WORK_BYTES		(20 * 1024)
 
-/* src = 13-byte .lzma header + stream. Returns 0 and fills dst[0..dstlen), or -1. */
-int lzma_decode(uint8_t *dst, size_t dstlen, const uint8_t *src, size_t srclen, void *work);
+/* src = 13-byte .lzma header + stream. Returns 0 and fills dst[0..dstlen), or -1.
+ * pet (optional) runs every 64 KiB of output. */
+int lzma_decode(uint8_t *dst, size_t dstlen, const uint8_t *src, size_t srclen, void *work,
+		void (*pet)(void));
 
 #endif
