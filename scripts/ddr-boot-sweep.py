@@ -31,6 +31,7 @@ CONSOLE = REPO / "tmp" / "logs" / "unvr-console.log"
 LAND_LIMIT_S = 150  # same bound as ddrtrain-sweep.py
 LAND_TRIES = 6  # ~half of landings fail on a DHCP timeout (#399)
 POLL_S = 1.0  # console log is flushed per line
+SETUP_TRIES = 3  # landing flake (#399) or a console glitch during saveenv
 SSH_LIMIT_S = 90  # brief: Linux reachable within 90 s of `boot`
 # dmesg lines present on every healthy boot (seen at 1866, 2026-12-08)
 NOISE = (
@@ -76,7 +77,8 @@ def set_env(rate: str, extra: list[str] | None = None) -> bool:
     cmd = "setenv bootdelay; setenv ddr_mhz_once; setenv ddr_attempt; setenv ddr_ch1_div; "
     cmd += "".join(f"setenv {kv.replace('=', ' ', 1)}; " for kv in extra or [])
     cmd += f"setenv ddr_mhz {rate}; " if rate != "1866" else "setenv ddr_mhz; "
-    r = dev("console-send", "--expect", "OK", "--timeout", "20", cmd + "saveenv")
+    # saveenv erases + writes SPI flash: ~8 s measured (2026-12-08); 30 s = stall bound
+    r = dev("console-send", "--expect", "OK", "--timeout", "30", cmd + "saveenv")
     return not r.returncode
 
 
@@ -131,7 +133,10 @@ def main() -> int:
         "--env", action="append", default=[], help="extra KEY=VAL set before the runs"
     )
     a = ap.parse_args()
-    if not land() or not set_env(a.rate, a.env):
+    for _ in range(SETUP_TRIES):
+        if land() and set_env(a.rate, a.env):
+            break
+    else:
         log("setup failed (landing or saveenv)")
         return 1
     n = {"ok": 0, "nologin": 0, "nolanding": 0, "linkdown": 0, "newlines": 0}
