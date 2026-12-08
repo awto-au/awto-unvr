@@ -474,6 +474,35 @@
 			status = "disabled";
 		};
 
+		/* al_eth ports (out-of-tree driver); per-port wiring is board data. */
+		eth0: ethernet@fc000000 {
+			compatible = "annapurna-labs,al-eth";
+			reg = <0x00 0xfc000000 0x00 0x1000>;
+			interrupts = <GIC_SPI 61 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		eth1: ethernet@fc100000 {
+			compatible = "annapurna-labs,al-eth";
+			reg = <0x00 0xfc100000 0x00 0x1000>;
+			interrupts = <GIC_SPI 62 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		eth2: ethernet@fc200000 {
+			compatible = "annapurna-labs,al-eth";
+			reg = <0x00 0xfc200000 0x00 0x1000>;
+			interrupts = <GIC_SPI 63 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		eth3: ethernet@fc300000 {
+			compatible = "annapurna-labs,al-eth";
+			reg = <0x00 0xfc300000 0x00 0x1000>;
+			interrupts = <GIC_SPI 64 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
 		io-bus@fc000000 {
 			compatible = "simple-bus";
 			#address-cells = <1>;

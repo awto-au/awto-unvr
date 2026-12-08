@@ -300,17 +300,7 @@
 		 * Port 2: 10G SFP+  — SerDes group 3 lane 0
 		 * Ports 0,3: disabled
 		 */
-		eth0: ethernet@fc000000 {
-			compatible = "annapurna-labs,al-eth";
-			reg = <0x00 0xfc000000 0x00 0x1000>;
-			interrupts = <GIC_SPI 61 IRQ_TYPE_LEVEL_HIGH>;
-			status = "disabled";
-		};
-
-		eth1: ethernet@fc100000 {
-			compatible = "annapurna-labs,al-eth";
-			reg = <0x00 0xfc100000 0x00 0x1000>;
-			interrupts = <GIC_SPI 62 IRQ_TYPE_LEVEL_HIGH>;
+		ethernet@fc100000 {
 			port-id = <1>;
 			phy-mode = "rgmii";
 			phy-addr = <4>;
@@ -323,10 +313,7 @@
 			nvmem-cell-names = "mac-address";
 		};
 
-		eth2: ethernet@fc200000 {
-			compatible = "annapurna-labs,al-eth";
-			reg = <0x00 0xfc200000 0x00 0x1000>;
-			interrupts = <GIC_SPI 63 IRQ_TYPE_LEVEL_HIGH>;
+		ethernet@fc200000 {
 			port-id = <2>;
 			phy-mode = "10gbase-r";
 			serdes-grp = <3>;
@@ -345,13 +332,6 @@
 			/* No MAC cell: the 10G MAC is base+1 in al_eth
 			 * (AL_ETH_10G_MAC_OFFSET). Stock's "mac: [base] + [2]" is a
 			 * COUNT of two allocated addresses, not an offset (#222, #223). */
-		};
-
-		eth3: ethernet@fc300000 {
-			compatible = "annapurna-labs,al-eth";
-			reg = <0x00 0xfc300000 0x00 0x1000>;
-			interrupts = <GIC_SPI 64 IRQ_TYPE_LEVEL_HIGH>;
-			status = "disabled";
 		};
 
 		/*
