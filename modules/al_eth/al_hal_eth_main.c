@@ -8100,10 +8100,10 @@ void al_eth_regdump(struct al_hal_eth_adapter *adapter, const char *stage)
 		RD("s2m.axi", &u->s2m.axi_s2m, data_wr_cfg_2);
 		RD("s2m.axi", &u->s2m.axi_s2m, desc_wr_cfg_1);
 		RD("s2m.axi", &u->s2m.axi_s2m, ostand_cfg_rd);
-		RD("s2m.axi", &u->s2m.axi_s2m, ostand_cfg_wr);
 	}
 	/* Left out - SError 0xbf000002 on read (write-only on this silicon):
-	 * rings.cfg (q +0x20), s2m_comp.cfg_2c, s2m_comp.cfg_application_ack. Each
+	 * rings.cfg (q +0x20), s2m_comp.cfg_2c, s2m_comp.cfg_application_ack,
+	 * s2m.axi.ostand_cfg_wr (10G, rev 3). Each
 	 * panicked Linux at readl. Validate new entries under U-Boot first (#253). */
 	if (tq->q_regs) {
 		RD("txq0", &tq->q_regs->rings, status);

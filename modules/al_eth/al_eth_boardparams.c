@@ -341,6 +341,9 @@ void al_eth_bp_debugfs_init(struct al_eth_adapter *adapter)
 	adapter->bp_dbg = debugfs_create_dir(name, NULL);
 	debugfs_create_file("board_params", 0444, adapter->bp_dbg, adapter,
 			    &bp_fops);
+	if (adapter->serdes_obj)
+		debugfs_create_file("serdes_tx", 0444, adapter->bp_dbg, adapter,
+				    &serdes_tx_fops);
 }
 
 void al_eth_bp_debugfs_fini(struct al_eth_adapter *adapter)
