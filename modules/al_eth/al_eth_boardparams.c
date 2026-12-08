@@ -324,6 +324,15 @@ static int bp_show(struct seq_file *m, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(bp);
 
+static int serdes_tx_show(struct seq_file *m, void *unused)
+{
+	struct al_eth_adapter *a = m->private;
+
+	al_eth_lm_tx_show(&a->lm_context, m);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(serdes_tx);
+
 void al_eth_bp_debugfs_init(struct al_eth_adapter *adapter)
 {
 	char name[32];

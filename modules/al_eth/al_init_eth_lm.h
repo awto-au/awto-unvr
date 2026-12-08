@@ -103,6 +103,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define __AL_INIT_ETH_LM_H__
 
 #include <linux/spinlock.h>
+#include <linux/of.h>
+#include <linux/seq_file.h>
 #include "al_serdes.h"
 #include "al_hal_eth.h"
 
@@ -130,6 +132,9 @@ struct al_eth_lm_context {
 	al_bool				tx_param_dirty;
 	al_bool				serdes_tx_params_valid;
 	struct al_serdes_adv_tx_params	tx_params_override;
+	/* optic taps from DT "serdes-tx-params"; replaces optic_tx_params */
+	al_bool				optic_tx_dt_valid;
+	struct al_serdes_adv_tx_params	optic_tx_dt;
 	al_bool				rx_param_dirty;
 	al_bool				serdes_rx_params_valid;
 	struct al_serdes_adv_rx_params	rx_params_override;
@@ -160,6 +165,29 @@ struct al_eth_lm_init_params {
  */
 int al_eth_lm_init(struct al_eth_lm_context	*lm_context,
 		   struct al_eth_lm_init_params	*params);
+
+/**
+ * read the optional DT property "serdes-tx-params" = <amp tdu c-1 c+1 c+2 slew>
+ * (docs/dt-serdes-tx-params.md). Absent or invalid -> compiled optic table.
+ *
+ * @param lm_context pointer to link management context
+ * @param np         port node, may be NULL
+ */
+void al_eth_lm_tx_dt_parse(struct al_eth_lm_context *lm_context,
+			   struct device_node *np);
+
+/** effective TX table for @mode ("dt" or "static" in @src) */
+const struct al_serdes_adv_tx_params *
+al_eth_lm_tx_table(struct al_eth_lm_context *lm_context,
+		   enum al_eth_lm_link_mode mode, const char **src);
+
+/** one-line report of the effective optic + DA tables, and no-op check */
+void al_eth_lm_tx_report(struct al_eth_lm_context *lm_context,
+			 struct device *dev);
+
+/** debugfs dump of the same */
+void al_eth_lm_tx_show(struct al_eth_lm_context *lm_context,
+		       struct seq_file *m);
 
 /**
  * override the default static parameters

@@ -41,6 +41,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  */
 
+#include <linux/device.h>
 #include "al_init_eth_lm.h"
 
 static struct al_serdes_adv_tx_params da_tx_params = {
@@ -97,6 +98,107 @@ static struct al_serdes_adv_rx_params optic_rx_params = {
 
 
 
+static const struct al_serdes_adv_tx_params *
+tx_table_locked(struct al_eth_lm_context *lm, enum al_eth_lm_link_mode mode,
+		const char **src)
+{
+	if (mode == AL_ETH_LM_MODE_10G_DA) {
+		*src = "static";
+		return &da_tx_params;
+	}
+	if (lm->optic_tx_dt_valid) {
+		*src = "dt";
+		return &lm->optic_tx_dt;
+	}
+	*src = "static";
+	return &optic_tx_params;
+}
+
+const struct al_serdes_adv_tx_params *
+al_eth_lm_tx_table(struct al_eth_lm_context *lm, enum al_eth_lm_link_mode mode,
+		   const char **src)
+{
+	return tx_table_locked(lm, mode, src);
+}
+
+/* Fields: amp 1..7 (0 "not supported"), slew 0..3, taps byte-valued (#271). */
+void al_eth_lm_tx_dt_parse(struct al_eth_lm_context *lm, struct device_node *np)
+{
+	u32 v[6];
+	int rc;
+
+	lm->optic_tx_dt_valid = AL_FALSE;
+	if (!np || !of_property_present(np, "serdes-tx-params"))
+		return;
+
+	rc = of_property_read_u32_array(np, "serdes-tx-params", v, ARRAY_SIZE(v));
+	if (rc || v[0] < 1 || v[0] > 7 || v[1] > 0xff || v[2] > 0xff ||
+	    v[3] > 0xff || v[4] > 0xff || v[5] > 3) {
+		pr_warn("al_eth: bad serdes-tx-params (%d), using static optic table\n",
+			rc);
+		return;
+	}
+
+	lm->optic_tx_dt = (struct al_serdes_adv_tx_params){
+		.override		= AL_TRUE,
+		.amp			= v[0],
+		.total_driver_units	= v[1],
+		.c_minus_1		= v[2],
+		.c_plus_1		= v[3],
+		.c_plus_2		= v[4],
+		.slew_rate		= v[5],
+	};
+	lm->optic_tx_dt_valid = AL_TRUE;
+}
+
+static void tx_fmt(char *buf, size_t n, const struct al_serdes_adv_tx_params *p)
+{
+	snprintf(buf, n, "amp %u tdu 0x%x c-1 %u c+1 %u c+2 %u slew %u",
+		 p->amp, p->total_driver_units, p->c_minus_1, p->c_plus_1,
+		 p->c_plus_2, p->slew_rate);
+}
+
+void al_eth_lm_tx_report(struct al_eth_lm_context *lm, struct device *dev)
+{
+	const struct al_serdes_adv_tx_params *o, *d;
+	const char *os, *ds;
+	char ob[96], db[96];
+
+	o = tx_table_locked(lm, AL_ETH_LM_MODE_10G_OPTIC, &os);
+	d = tx_table_locked(lm, AL_ETH_LM_MODE_10G_DA, &ds);
+	tx_fmt(ob, sizeof(ob), o);
+	tx_fmt(db, sizeof(db), d);
+	dev_info(dev, "serdes tx taps: optic[%s] %s; da[%s] %s; optic %s compiled table\n",
+		 os, ob, ds, db,
+		 memcmp(o, &optic_tx_params, sizeof(*o)) ? "DIFFERS from" :
+		 "equals");
+}
+
+void al_eth_lm_tx_show(struct al_eth_lm_context *lm, struct seq_file *m)
+{
+	static const struct {
+		enum al_eth_lm_link_mode mode;
+		const char *name;
+	} modes[] = {
+		{ AL_ETH_LM_MODE_10G_OPTIC, "optic" },
+		{ AL_ETH_LM_MODE_10G_DA, "da" },
+	};
+	char b[96];
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(modes); i++) {
+		const char *src;
+		const struct al_serdes_adv_tx_params *p =
+			tx_table_locked(lm, modes[i].mode, &src);
+
+		tx_fmt(b, sizeof(b), p);
+		seq_printf(m, "%s table [%s]: %s\n", modes[i].name, src, b);
+	}
+	seq_printf(m, "current mode %d, sysfs override %s, static_values %d\n",
+		   lm->mode, lm->serdes_tx_params_valid ? "set" : "none",
+		   lm->static_values);
+}
+
 /*
  * lm_context->lock covers the override params, their valid flags and the
  * dirty flags (#308). The SerDes write itself runs outside it, on a snapshot.
@@ -104,7 +206,9 @@ static struct al_serdes_adv_rx_params optic_rx_params = {
 void al_eth_serdes_static_tx_params_set(struct al_eth_lm_context *lm_context)
 {
 	struct al_serdes_adv_tx_params p;
-	struct al_serdes_adv_tx_params *use;
+	const struct al_serdes_adv_tx_params *use;
+	const char *src = "override";
+	char buf[96];
 
 	spin_lock(&lm_context->lock);
 	if (lm_context->tx_param_dirty == 0) {
@@ -117,8 +221,7 @@ void al_eth_serdes_static_tx_params_set(struct al_eth_lm_context *lm_context)
 		p.override = AL_TRUE;
 		use = &p;
 	} else if (lm_context->static_values) {
-		use = (lm_context->mode == AL_ETH_LM_MODE_10G_DA) ?
-		      &da_tx_params : &optic_tx_params;
+		use = tx_table_locked(lm_context, lm_context->mode, &src);
 	} else {
 		spin_unlock(&lm_context->lock);
 		return;
@@ -126,13 +229,17 @@ void al_eth_serdes_static_tx_params_set(struct al_eth_lm_context *lm_context)
 	lm_context->tx_param_dirty = 0;
 	spin_unlock(&lm_context->lock);
 
+	tx_fmt(buf, sizeof(buf), use);
+	pr_info("al_eth: applying serdes tx taps [%s]: %s\n", src, buf);
+
 	if (!lm_context->serdes_obj->tx_advanced_params_set) {
 		pr_err("tx_advanced_params_set is not supported for this serdes group\n");
 		return;
 	}
 
+	p = *use;
 	lm_context->serdes_obj->tx_advanced_params_set(lm_context->serdes_obj,
-						       lm_context->lane, use);
+						       lm_context->lane, &p);
 }
 
 void al_eth_serdes_static_rx_params_set(struct al_eth_lm_context *lm_context)
@@ -181,6 +288,7 @@ int al_eth_lm_init(struct al_eth_lm_context	*lm_context,
 	lm_context->mode = AL_ETH_LM_MODE_DISCONNECTED;
 	lm_context->serdes_tx_params_valid = AL_FALSE;
 	lm_context->serdes_rx_params_valid = AL_FALSE;
+	lm_context->optic_tx_dt_valid = AL_FALSE;
 
 	lm_context->rx_param_dirty = 1;
 	lm_context->tx_param_dirty = 1;

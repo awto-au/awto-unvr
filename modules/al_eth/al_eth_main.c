@@ -4386,6 +4386,7 @@ static void al_eth_down(struct al_eth_adapter *adapter)
 static void al_eth_lm_static_init(struct al_eth_adapter *adapter)
 {
 	struct al_eth_lm_init_params	params = {0};
+	struct device_node		*np;
 
 	params.adapter = &adapter->hal_adapter;
 	params.serdes_obj = adapter->serdes_obj;
@@ -4394,6 +4395,11 @@ static void al_eth_lm_static_init(struct al_eth_adapter *adapter)
 
 	al_eth_lm_init(&adapter->lm_context, &params);
 	al_eth_lm_debug_mode_set(&adapter->lm_context, debug > 0);
+
+	np = al_eth_mac_of_node(adapter->pdev);
+	al_eth_lm_tx_dt_parse(&adapter->lm_context, np);
+	of_node_put(np);
+	al_eth_lm_tx_report(&adapter->lm_context, &adapter->pdev->dev);
 }
 
 /**

@@ -312,6 +312,9 @@
 			link-training = "disabled";
 			fec = "disabled";
 			force-1000base-x = "enabled";
+			/* Optic TX taps: amp tdu c-1 c+1 c+2 slew. Equals the compiled
+			 * table (no-op); docs/dt-serdes-tx-params.md, #207. */
+			serdes-tx-params = <1 0x13 0 5 0 0>;
 			status = "okay";
 			/* phylink + sfp.c link management (#113). al_eth binds by PCI
 			 * ID and matches this node by port-id == PCI slot
