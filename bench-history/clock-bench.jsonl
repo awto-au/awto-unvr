@@ -11,3 +11,16 @@
 {"t": "2026-12-08T20:16:10+1100", "label": "ddr1866-r1", "setting": "'mhz': 2000.0", "int64": 1374.53, "matrixprod": 30.17, "cache-l2": 229239.63, "memrate": 99.48, "cpu4-all": 524.34}
 {"t": "2026-12-08T20:16:27+1100", "label": "ddr1866-r2", "setting": "'mhz': 2000.0", "int64": 1376.52, "matrixprod": 30.24, "cache-l2": 236153.69, "memrate": 99.97, "cpu4-all": 562.72}
 {"t": "2026-12-08T20:16:44+1100", "label": "ddr1866-r3", "setting": "'mhz': 2000.0", "int64": 1377.48, "matrixprod": 30.61, "cache-l2": 212967.08, "memrate": 100.15, "cpu4-all": 564.28}
+{"t": "2026-12-08T21:31:48+1100", "label": "ab-stock-1", "timer": "timer running at 58.33MHz", "read1": 8022, "write1": 8144, "copy1": 7154, "read4": 9994, "write4": 12923, "copy4": 8562}
+{"t": "2026-12-08T21:33:19+1100", "label": "ab-1866-1", "timer": "timer running at 58.33MHz", "read1": 8012, "write1": 8231, "copy1": 7133, "read4": 10151, "write4": 12702, "copy4": 8360}
+{"t": "2026-12-08T21:34:51+1100", "label": "ab-2133-1", "timer": "timer running at 66.66MHz", "read1": 8256, "write1": 8173, "copy1": 7666, "read4": 10713, "write4": 13521, "copy4": 9013}
+{"t": "2026-12-08T21:36:09+1100", "label": "ab-stock-2", "timer": "timer running at 58.33MHz", "read1": 7967, "write1": 8138, "copy1": 7138, "read4": 10442, "write4": 12819, "copy4": 8551}
+{"t": "2026-12-08T21:37:39+1100", "label": "ab-1866-2", "timer": "timer running at 58.33MHz", "read1": 7971, "write1": 8143, "copy1": 7105, "read4": 10234, "write4": 14209, "copy4": 8262}
+{"t": "2026-12-08T21:39:10+1100", "label": "ab-2133-2", "timer": "timer running at 66.66MHz", "read1": 8254, "write1": 8171, "copy1": 7686, "read4": 11013, "write4": 16043, "copy4": 9921}
+{"t": "2026-12-08T21:40:29+1100", "label": "ab-stock-3", "timer": "timer running at 58.33MHz", "read1": 8005, "write1": 8143, "copy1": 7122, "read4": 9804, "write4": 12850, "copy4": 8582}
+{"t": "2026-12-08T21:41:59+1100", "label": "ab-1866-3", "timer": "timer running at 58.33MHz", "read1": 7935, "write1": 8073, "copy1": 7148, "read4": 9921, "write4": 14123, "copy4": 8491}
+{"t": "2026-12-08T21:43:30+1100", "label": "ab-2133-3", "timer": "timer running at 66.66MHz", "read1": 8224, "write1": 8210, "copy1": 7654, "read4": 10892, "write4": 13992, "copy4": 9132}
+{"t": "2026-12-08T21:45:22+1100", "label": "ab-1866-1", "timer": "timer running at 58.33MHz", "read1": 6005, "write1": 8140, "copy1": 6938, "read4": 9231, "write4": 14927, "copy4": 8537}
+{"t": "2026-12-08T21:46:54+1100", "label": "ab-2133-1", "timer": "timer running at 66.66MHz", "read1": 6525, "write1": 8217, "copy1": 7424, "read4": 9174, "write4": 15070, "copy4": 8783}
+{"t": "2026-12-08T21:48:39+1100", "label": "ab-1866-2", "timer": "timer running at 58.33MHz", "read1": 6116, "write1": 8136, "copy1": 6950, "read4": 8680, "write4": 13791, "copy4": 8269}
+{"t": "2026-12-08T21:50:09+1100", "label": "ab-2133-2", "timer": "timer running at 66.66MHz", "read1": 6494, "write1": 8168, "copy1": 7424, "read4": 9164, "write4": 15255, "copy4": 8784}

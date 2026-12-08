@@ -56,7 +56,9 @@ NOISE = (
 
 
 def dev(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
-    return subprocess.run([DEV, *args], capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(
+        [DEV, *args], capture_output=True, text=True, errors="replace", timeout=timeout
+    )
 
 
 def land() -> bool:

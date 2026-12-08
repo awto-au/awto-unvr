@@ -34,7 +34,9 @@ CPU_MHZ = "2000"  # saved cpu_mhz of the normal boot
 
 
 def dev(*a: str, timeout: int = 60) -> subprocess.CompletedProcess:
-    return subprocess.run([DEV, *a], capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(
+        [DEV, *a], capture_output=True, text=True, errors="replace", timeout=timeout
+    )
 
 
 def land() -> bool:
@@ -55,7 +57,21 @@ def sample(cfg: str, label: str) -> bool:
         if r.returncode:
             log(f"{label}: ddrtrain {cfg} failed")
             return False
-    dev("console-send", "--expect", "awto-nas#", "--timeout", "15", f"cpupll set {CPU_MHZ}")
+    # after a retrain pass 2 needs ~5 s to reach its prompt; early input is lost, so retry
+    for _ in range(6):
+        r = dev(
+            "console-send",
+            "--expect",
+            f"-> {CPU_MHZ} MHz",
+            "--timeout",
+            "10",
+            f"cpupll set {CPU_MHZ}",
+        )
+        if not r.returncode:
+            break
+    else:
+        log(f"{label}: cpupll set never applied")
+        return False
     mid = CONSOLE.stat().st_size
     dev("console-send", "setenv bootdefault usb; run bootcmd")
     t0 = time.monotonic()

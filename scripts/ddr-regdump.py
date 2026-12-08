@@ -44,6 +44,10 @@ BLOCKS = [
         0xF0088000,
     ),
 ]
+BLOCKS += [
+    ("al_hal_nb_regs_v1_v2.h", "al_nb_global", 0xF0070000),
+    ("al_hal_nb_regs_v1_v2.h", "al_nb_dram_channels", 0xF0074800),
+]
 EXTRA = {
     0xFD860C00: "nbpll.setup_0",
     0xFD860C04: "nbpll.setup_1",
@@ -73,7 +77,9 @@ def named_regs() -> dict[int, str]:
 
 
 def dev(*a: str, timeout: int = 60) -> subprocess.CompletedProcess:
-    return subprocess.run([DEV, *a], capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(
+        [DEV, *a], capture_output=True, text=True, errors="replace", timeout=timeout
+    )
 
 
 def dump(label: str, here: bool = False) -> int:
