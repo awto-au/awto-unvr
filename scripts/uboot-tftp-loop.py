@@ -3,12 +3,18 @@
 Each run also counts sw1 lan5 STP TCN BPDUs (a link bounce upstream shows as one).
 Log: tmp/logs/uboot-tftp-loop.log
 Usage: scripts/uboot-tftp-loop.py [-n 10] [--pre 'setenv x 1' ...]"""
-import argparse, re, subprocess, sys, time
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 LOG = REPO / "tmp/logs/uboot-tftp-loop.log"
-SW1 = "root@192.168.25.48"
+SW1 = os.environ.get("UBOOT_LOOP_SW1", "")  # root@<switch>; empty = no TCN count
 
 
 def sh(cmd, **kw):
@@ -16,14 +22,35 @@ def sh(cmd, **kw):
 
 
 def console(text, expect, timeout=30):
-    r = sh([str(REPO / "dev.py"), "console-send", "--expect", expect,
-            "--timeout", str(timeout), text], cwd=REPO)
+    r = sh(
+        [
+            str(REPO / "dev.py"),
+            "console-send",
+            "--expect",
+            expect,
+            "--timeout",
+            str(timeout),
+            text,
+        ],
+        cwd=REPO,
+    )
     return r.stdout + r.stderr
 
 
 def tcn_count():
-    r = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", SW1,
-            "dmesg | grep -c 'port 4(lan5) received tcn'"])
+    if not SW1:
+        return 0
+    r = sh(
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            SW1,
+            "dmesg | grep -c 'port 4(lan5) received tcn'",
+        ]
+    )
     try:
         return int(r.stdout.strip())
     except ValueError:
@@ -52,7 +79,9 @@ def main():
     slow = 0
     for i in range(a.n):
         t0 = tcn_count()
-        txt = console(f"tftpboot 0x20000000 {a.file}", "Bytes transferred|Retry count|Abort", 30)
+        txt = console(
+            f"tftpboot 0x20000000 {a.file}", "Bytes transferred|Retry count|Abort", 30
+        )
         t1 = tcn_count()
         m = re.search(r"([\d.]+) (KiB|MiB)/s", txt)
         spd = f"{m.group(1)} {m.group(2)}/s" if m else "NONE"
