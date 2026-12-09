@@ -42,7 +42,7 @@ Ours is an older USB-boot unit — see [recovery.md](recovery.md).
 From linux-alpine-v2, tested on a real UNVR (kernel 6.12.77, Alpine Linux 3.21 rootfs):
 
 - **RAID5, 3× 3 TB HDD: 57 MB/s write, 204 MB/s read**
-- HW crypto AES-XTS priority 400 (beats ARM CE at 300)
+- HW crypto AES-XTS priority 250 (below ARM CE at 300: slower than CE through dm-crypt, #318)
 - Fans: 3×, PWM controllable, 2600–8600 RPM
 
 **57 MB/s write is far below the 250–600 MB/s often assumed for a 3–4 disk array.**

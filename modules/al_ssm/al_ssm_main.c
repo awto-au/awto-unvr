@@ -821,12 +821,14 @@ static int al_ssm_cbc_decrypt(struct skcipher_request *req)
 }
 
 /* ── Algorithm registration ───────────────────────────────────────────── */
+/* Priority 250: below xts-aes-ce (300), above neon (200). At 400 dm-crypt
+ * picked this engine and ran slower than CE at 95% CPU (#318). */
 
 static struct skcipher_alg al_ssm_algs[] = {
 	{
 		.base.cra_name		= "xts(aes)",
 		.base.cra_driver_name	= "xts-aes-al-ssm",
-		.base.cra_priority	= 400,
+		.base.cra_priority	= 250,
 		.base.cra_flags		= CRYPTO_ALG_ASYNC | CRYPTO_ALG_KERN_DRIVER_ONLY |
 					  CRYPTO_ALG_NEED_FALLBACK,
 		.base.cra_blocksize	= AES_BLOCK_SIZE,
@@ -844,7 +846,7 @@ static struct skcipher_alg al_ssm_algs[] = {
 	{
 		.base.cra_name		= "cbc(aes)",
 		.base.cra_driver_name	= "cbc-aes-al-ssm",
-		.base.cra_priority	= 400,
+		.base.cra_priority	= 250,
 		.base.cra_flags		= CRYPTO_ALG_ASYNC | CRYPTO_ALG_KERN_DRIVER_ONLY |
 					  CRYPTO_ALG_NEED_FALLBACK,
 		.base.cra_blocksize	= AES_BLOCK_SIZE,
