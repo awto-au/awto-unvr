@@ -124,6 +124,8 @@ static void al_ssm_fmsg_state(struct al_ssm_dev *dev, struct devlink_fmsg *fmsg)
 	devlink_fmsg_u64_pair_put(fmsg, "inline_done", atomic64_read(&dev->stat_inline_done));
 	devlink_fmsg_u64_pair_put(fmsg, "async", atomic64_read(&dev->stat_async));
 	devlink_fmsg_u64_pair_put(fmsg, "doorbells", atomic64_read(&dev->stat_doorbells));
+	devlink_fmsg_u32_pair_put(fmsg, "irq", dev->irq);
+	devlink_fmsg_u64_pair_put(fmsg, "irqs", atomic64_read(&dev->stat_irqs));
 	devlink_fmsg_u64_pair_put(fmsg, "submit_ns", atomic64_read(&dev->stat_submit_ns));
 	devlink_fmsg_u64_pair_put(fmsg, "spin_ns", atomic64_read(&dev->stat_spin_ns));
 	devlink_fmsg_u64_pair_put(fmsg, "since_last_completion_ms", idle_ms);
@@ -139,9 +141,8 @@ static void al_ssm_fmsg_state(struct al_ssm_dev *dev, struct devlink_fmsg *fmsg)
 	al_ssm_fmsg_queue(fmsg, "tx", tx_q, false);
 	al_ssm_fmsg_queue(fmsg, "rx", rx_q, true);
 
-	/* Secondary-level IOFIC is where UDMA error causes land. Neither this
-	 * driver nor al_dma services an interrupt, so nothing else is reading
-	 * (and potentially clearing) these. */
+	/* Secondary-level IOFIC is where UDMA error causes land. The queue 0
+	 * interrupt only touches the primary level; these are read, not cleared. */
 	if (rx_q && rx_q->udma) {
 		void __iomem *sec = al_udma_iofic_reg_base_get_adv(rx_q->udma,
 					AL_UDMA_IOFIC_LEVEL_SECONDARY);

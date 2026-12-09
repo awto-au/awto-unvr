@@ -11,6 +11,7 @@
 #include <linux/atomic.h>
 #include <linux/kref.h>
 #include <linux/hrtimer.h>
+#include <linux/interrupt.h>
 #include <linux/list.h>
 #include <linux/pci.h>
 #include <linux/spinlock.h>
@@ -151,7 +152,9 @@ struct al_ssm_dev {
 	struct al_ssm_unit_regs_info unit_info;
 	struct al_ssm_chan channel;
 	bool crypto_registered;
-	struct hrtimer poll_timer;	/* soft: completion safety net + doorbell flush */
+	struct hrtimer poll_timer;	/* soft: completion poll + doorbell flush */
+	struct tasklet_struct irq_tasklet;
+	int irq;			/* queue 0 MSI-X vector, 0 = polling only */
 	atomic_t total_pending;
 
 	/* devlink diagnostics (#212) + fault reporting (#182) */
@@ -167,6 +170,7 @@ struct al_ssm_dev {
 	atomic64_t stat_fallback;	/* requests served by software */
 	atomic64_t stat_inline_done;	/* finished inside the submitter's spin window */
 	atomic64_t stat_doorbells;	/* doorbell pairs rung; submitted/doorbells = batch */
+	atomic64_t stat_irqs;		/* completion interrupts taken */
 	atomic64_t stat_async;		/* returned -EINPROGRESS, completed by a reaper */
 	atomic64_t stat_submit_ns;	/* time inside al_ssm_hw_submit_locked (#412) */
 	atomic64_t stat_spin_ns;	/* time submitters spent spinning on their request */

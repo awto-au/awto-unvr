@@ -45,6 +45,7 @@
 #include <crypto/algapi.h>
 
 #include "al_ssm_drv.h"
+#include "al_hal_udma_iofic.h"
 
 #define AL_SSM_VENDOR_ID	0x1c36
 #define AL_SSM_DEVICE_ID	0x0022
@@ -284,6 +285,20 @@ static unsigned int poll_us = 20;
 module_param(poll_us, uint, 0644);
 MODULE_PARM_DESC(poll_us, "Completion poll period while requests are outstanding (us)");
 
+/* With the completion interrupt live the timer is only a safety net. */
+static unsigned int safety_poll_us = 1000;
+module_param(safety_poll_us, uint, 0644);
+MODULE_PARM_DESC(safety_poll_us, "Poll period when the completion interrupt is enabled (us)");
+
+static bool use_irq;
+module_param(use_irq, bool, 0444);
+MODULE_PARM_DESC(use_irq, "Complete from the queue 0 MSI-X interrupt (default: poll only)");
+
+static u64 al_ssm_poll_ns(const struct al_ssm_dev *dev)
+{
+	return (u64)(dev->irq ? safety_poll_us : poll_us) * NSEC_PER_USEC;
+}
+
 /* One hardware completion consumed: counters + stall clock. Caller holds
  * chan->lock. */
 static void al_ssm_account_completion(struct al_ssm_dev *dev, uint32_t comp_status)
@@ -508,7 +523,7 @@ static void al_ssm_arm_poll_locked(struct al_ssm_dev *dev)
 	if (chan->poll_armed || chan->stopping)
 		return;
 	chan->poll_armed = true;
-	hrtimer_start(&dev->poll_timer, ns_to_ktime((u64)poll_us * NSEC_PER_USEC),
+	hrtimer_start(&dev->poll_timer, ns_to_ktime(al_ssm_poll_ns(dev)),
 		      HRTIMER_MODE_REL_SOFT);
 }
 
@@ -616,6 +631,38 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 
 /* ── Completion polling ───────────────────────────────────────────────── */
 
+/* One completion pass: ring what is unrung, reap, refill. Caller holds chan->lock. */
+static int al_ssm_pass_locked(struct al_ssm_dev *dev, struct list_head *done,
+			      int *pending, int *backlog)
+{
+	struct al_ssm_chan *chan = &dev->channel;
+	int completed;
+
+	al_ssm_db_flush_locked(dev);
+	completed = al_ssm_service_locked(dev, done);
+	*pending = chan->pending_count;
+	*backlog = crypto_queue_len(&chan->backlog);
+	return completed;
+}
+
+/*
+ * #182 signature: work outstanding (on the ring, or queued) with no
+ * completion since it became outstanding. Reported once per stall
+ * episode; cleared by the next real completion.
+ */
+static void al_ssm_stall_check(struct al_ssm_dev *dev, int pending, int backlog)
+{
+	if (pending + backlog > 0 && !dev->stall_reported &&
+	    time_after(jiffies,
+		       dev->stall_clock + msecs_to_jiffies(AL_SSM_STALL_MS))) {
+		dev->stall_reported = true;
+		dev_warn(dev->dev,
+			 "engine stall: %d in flight, %d queued, no completion for %dms\n",
+			 pending, backlog, AL_SSM_STALL_MS);
+		al_ssm_fault(dev, AL_SSM_FAULT_STALL);
+	}
+}
+
 /* Soft hrtimer: BH context, microsecond period (a delayed work is >= 1 jiffy). */
 static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer)
 {
@@ -631,38 +678,107 @@ static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer)
 	spin_lock_irqsave(&chan->lock, flags);
 	/* poll_armed stays set while this runs: arming from inside must not
 	 * hrtimer_start() the timer that is about to be forwarded. */
-	al_ssm_db_flush_locked(dev);
-	completed = al_ssm_service_locked(dev, &done);
-	pending = chan->pending_count;
-	backlog = crypto_queue_len(&chan->backlog);
+	completed = al_ssm_pass_locked(dev, &done, &pending, &backlog);
 	again = !chan->stopping && pending + backlog > 0;
 	if (again)
-		hrtimer_forward_now(timer, ns_to_ktime((u64)poll_us * NSEC_PER_USEC));
+		hrtimer_forward_now(timer, ns_to_ktime(al_ssm_poll_ns(dev)));
 	else
 		chan->poll_armed = false;
 	spin_unlock_irqrestore(&chan->lock, flags);
 
 	al_ssm_run_done(&done);
-
-	/*
-	 * #182 signature: work outstanding (on the ring, or queued) with no
-	 * completion since it became outstanding. Reported once per stall
-	 * episode; cleared by the next real completion.
-	 */
-	if (pending + backlog > 0 && !dev->stall_reported &&
-	    time_after(jiffies,
-		       dev->stall_clock + msecs_to_jiffies(AL_SSM_STALL_MS))) {
-		dev->stall_reported = true;
-		dev_warn(dev->dev,
-			 "engine stall: %d in flight, %d queued, no completion for %dms\n",
-			 pending, backlog, AL_SSM_STALL_MS);
-		al_ssm_fault(dev, AL_SSM_FAULT_STALL);
-	}
+	al_ssm_stall_check(dev, pending, backlog);
 
 	dev_dbg(dev->dev, "poll: completed=%d pending=%d backlog=%d\n",
 		completed, pending, backlog);
 
 	return again ? HRTIMER_RESTART : HRTIMER_NORESTART;
+}
+
+/* ── Completion interrupt (queue 0: MSI-X entry 3, IOFIC group B bit 0) ── */
+
+static void al_ssm_irq_tasklet(struct tasklet_struct *t)
+{
+	struct al_ssm_dev *dev = from_tasklet(dev, t, irq_tasklet);
+	struct al_ssm_chan *chan = &dev->channel;
+	LIST_HEAD(done);
+	unsigned long flags;
+	int pending, backlog;
+
+	spin_lock_irqsave(&chan->lock, flags);
+	al_ssm_pass_locked(dev, &done, &pending, &backlog);
+	spin_unlock_irqrestore(&chan->lock, flags);
+
+	al_ssm_run_done(&done);
+	al_ssm_stall_check(dev, pending, backlog);
+	/* Per-queue mode masks the cause when it fires: unmask after the reap. */
+	al_udma_iofic_unmask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
+				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(0));
+}
+
+static irqreturn_t al_ssm_irq(int irq, void *data)
+{
+	struct al_ssm_dev *dev = data;
+
+	atomic64_inc(&dev->stat_irqs);
+	tasklet_schedule(&dev->irq_tasklet);
+	return IRQ_HANDLED;
+}
+
+/* Failure leaves dev->irq == 0: polling only, nothing else changes. */
+static void al_ssm_irq_setup(struct al_ssm_dev *dev)
+{
+	struct msix_entry ent = { .entry = 3 };	/* 3 + queue, as vendor al_dma */
+	struct al_udma_iofic_cfg cfg = {
+		.mode = AL_IOFIC_MODE_MSIX_PER_Q,
+		.m2s_errors_disable = 0x480,
+		.m2s_aborts_disable = 0x480,
+		.s2m_errors_disable = 0x1E0,
+		.s2m_aborts_disable = 0x1E0,
+	};
+	int rc;
+
+	if (!use_irq)
+		return;
+	rc = pci_enable_msix_exact(dev->pdev, &ent, 1);
+	if (rc) {
+		dev_warn(dev->dev, "no MSI-X entry 3 (%d): polling only\n", rc);
+		return;
+	}
+	tasklet_setup(&dev->irq_tasklet, al_ssm_irq_tasklet);
+	rc = request_irq(ent.vector, al_ssm_irq, 0, "al_ssm-q0", dev);
+	if (rc) {
+		dev_warn(dev->dev, "request_irq %d failed (%d): polling only\n",
+			 ent.vector, rc);
+		goto err_msix;
+	}
+	rc = al_udma_iofic_config_ex(&dev->ssm_dma.m2m_udma.tx_udma, &cfg);
+	if (rc) {
+		dev_warn(dev->dev, "iofic config failed (%d): polling only\n", rc);
+		goto err_irq;
+	}
+	dev->irq = ent.vector;
+	al_udma_iofic_unmask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
+				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(0));
+	dev_info(dev->dev, "completion interrupt on irq %d\n", dev->irq);
+	return;
+err_irq:
+	free_irq(ent.vector, dev);
+	tasklet_kill(&dev->irq_tasklet);
+err_msix:
+	pci_disable_msix(dev->pdev);
+}
+
+static void al_ssm_irq_teardown(struct al_ssm_dev *dev)
+{
+	if (!dev->irq)
+		return;
+	al_udma_iofic_mask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
+			       AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(0));
+	free_irq(dev->irq, dev);
+	tasklet_kill(&dev->irq_tasklet);
+	pci_disable_msix(dev->pdev);
+	dev->irq = 0;
 }
 
 /* ── Async crypto entry ───────────────────────────────────────────────── */
@@ -1086,6 +1202,8 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 	if (rc)
 		goto err_free_channel;
 
+	al_ssm_irq_setup(dev);
+
 	pci_set_drvdata(pdev, dev);
 	spin_lock(&g_ssm_lock);
 	g_ssm_dev = dev;
@@ -1106,6 +1224,7 @@ err_devlink:
 	spin_lock(&g_ssm_lock);
 	g_ssm_dev = NULL;
 	spin_unlock(&g_ssm_lock);
+	al_ssm_irq_teardown(dev);
 	al_ssm_devlink_fini(dev);
 err_free_channel:
 	al_ssm_free_channel(dev);
@@ -1201,6 +1320,7 @@ static void al_ssm_pci_remove(struct pci_dev *pdev)
 
 	/* stopping is set: the callback cannot re-arm, and nobody arms it. */
 	hrtimer_cancel(&dev->poll_timer);
+	al_ssm_irq_teardown(dev);
 	/* After this no fault can still be in flight to a live reporter. */
 	al_ssm_devlink_fini(dev);
 

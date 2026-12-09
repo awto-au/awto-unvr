@@ -72,7 +72,7 @@ def test_one_function_consumes_completions_and_every_pass_refills():
     svc = _code(_func_body("al_ssm_service_locked"))
     assert _pos(svc, "al_ssm_reap_locked") < _pos(svc, "al_ssm_fill_locked")
     assert "al_ssm_service_locked(" in _func_body("al_ssm_submit_and_poll")
-    assert "al_ssm_service_locked(" in _func_body("al_ssm_poll_timer")
+    assert "al_ssm_pass_locked(" in _func_body("al_ssm_poll_timer")
 
 
 def test_refill_is_not_gated_on_the_caller_having_completed_something():
@@ -92,7 +92,7 @@ def test_enqueue_refills_in_the_same_critical_section():
 
 
 def test_stall_detector_sees_a_backlog_only_hang():
-    body = _code(_func_body("al_ssm_poll_timer"))
+    body = _code(_func_body("al_ssm_stall_check"))
     cond = body[body.index("if (pending + backlog > 0 &&") :]
     assert "dev->stall_clock" in cond[: cond.index("{")]
     # the clock starts when the ring goes idle -> busy, not at the last completion
@@ -372,7 +372,7 @@ def test_doorbell_is_batched_and_never_left_unrung():
     deferred = sub[sub.index("else") :]
     assert "al_ssm_arm_poll_locked(dev)" in deferred[: deferred.index("atomic64_add")]
     # the only other ring is the timer, before it reaps
-    tim = _code(_func_body("al_ssm_poll_timer"))
+    tim = _code(_func_body("al_ssm_pass_locked"))
     assert _pos(tim, "al_ssm_db_flush_locked") < _pos(tim, "al_ssm_service_locked")
     assert _code(SRC).count("al_crypto_dma_doorbell(") == 1
     flush = _code(_func_body("al_ssm_db_flush_locked"))
@@ -387,6 +387,39 @@ def test_hal_doorbell_rings_rx_before_tx():
     # the legacy entry point still rings rx itself
     legacy = hal[hal.index("int al_crypto_dma_prepare(") :]
     assert "AL_TRUE" in legacy[: legacy.index("}")]
+
+
+def test_completion_interrupt_is_optional_and_torn_down_before_quiesce():
+    code = _code(SRC)
+    assert re.search(r"static bool use_irq;", code)  # off until verified on the box
+    setup = _code(_func_body("al_ssm_irq_setup"))
+    assert "if (!use_irq)" in setup
+    # every failure leaves polling only (dev->irq stays 0)
+    assert _pos(setup, "pci_enable_msix_exact") < _pos(setup, "request_irq")
+    assert _pos(setup, "request_irq") < _pos(setup, "al_udma_iofic_config_ex")
+    assert _pos(setup, "al_udma_iofic_config_ex") < _pos(setup, "dev->irq = ent.vector")
+    assert _pos(setup, "dev->irq = ent.vector") < _pos(setup, "al_udma_iofic_unmask_adv")
+    tear = _code(_func_body("al_ssm_irq_teardown"))
+    assert _pos(tear, "al_udma_iofic_mask_adv") < _pos(tear, "free_irq")
+    assert _pos(tear, "free_irq") < _pos(tear, "tasklet_kill")
+    rem = _func_body("al_ssm_pci_remove")
+    assert _pos(rem, "hrtimer_cancel") < _pos(rem, "al_ssm_irq_teardown(dev)")
+    assert _pos(rem, "al_ssm_irq_teardown(dev)") < _pos(rem, "al_ssm_quiesce(dev)")
+    probe = _func_body("al_ssm_pci_probe")
+    assert _pos(probe, "al_ssm_devlink_init") < _pos(probe, "al_ssm_irq_setup")
+    assert _pos(probe, "al_ssm_irq_setup") < _pos(probe, "crypto_register_skciphers")
+
+
+def test_interrupt_and_timer_run_the_same_pass():
+    # no second completion path: both go through pass_locked -> service_locked
+    for fn in ("al_ssm_poll_timer", "al_ssm_irq_tasklet"):
+        assert "al_ssm_pass_locked(" in _func_body(fn), fn
+    assert "al_ssm_service_locked(" in _func_body("al_ssm_pass_locked")
+    # the cause is unmasked only after the reap (per-queue mode masks on fire)
+    tk = _code(_func_body("al_ssm_irq_tasklet"))
+    assert _pos(tk, "al_ssm_pass_locked") < _pos(tk, "al_udma_iofic_unmask_adv")
+    # with the interrupt live the timer is a safety net, never off
+    assert "safety_poll_us" in _func_body("al_ssm_poll_ns")
 
 
 def test_tfm_holds_a_device_reference():
