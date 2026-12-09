@@ -709,6 +709,9 @@ al_dma_prep_dma_memcpy(struct dma_chan *c, dma_addr_t dest,
 	xaction.flags = 0;
 	if (flags & DMA_PREP_INTERRUPT)
 		xaction.flags |= AL_SSM_INTERRUPT;
+	/* async_tx chains dependent ops on one channel and relies on this */
+	if (flags & DMA_PREP_FENCE)
+		xaction.flags |= AL_SSM_BARRIER;
 	xaction.srcs_blocks = &src_block;
 	xaction.num_of_srcs = 1;
 	xaction.total_src_bufs = 1;
@@ -799,6 +802,9 @@ al_dma_prep_dma_xor(struct dma_chan *c, dma_addr_t dest,
 	xaction.flags = 0;
 	if (flags & DMA_PREP_INTERRUPT)
 		xaction.flags |= AL_SSM_INTERRUPT;
+	/* async_tx chains dependent ops on one channel and relies on this */
+	if (flags & DMA_PREP_FENCE)
+		xaction.flags |= AL_SSM_BARRIER;
 	xaction.srcs_blocks = src_blocks;
 	xaction.num_of_srcs = src_cnt;
 	xaction.total_src_bufs = src_cnt;
@@ -908,6 +914,9 @@ al_dma_prep_dma_pq(struct dma_chan *c, dma_addr_t *dst,
 	xaction.flags = 0;
 	if (flags & DMA_PREP_INTERRUPT)
 		xaction.flags |= AL_SSM_INTERRUPT;
+	/* async_tx chains dependent ops on one channel and relies on this */
+	if (flags & DMA_PREP_FENCE)
+		xaction.flags |= AL_SSM_BARRIER;
 	xaction.srcs_blocks = src_blocks;
 	xaction.num_of_srcs = src_cnt;
 	xaction.total_src_bufs = src_cnt;
