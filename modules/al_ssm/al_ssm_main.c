@@ -259,7 +259,9 @@ err:
  * finishes; otherwise the poll worker completes it asynchronously.
  * ──────────────────────────────────────────────────────────────────── */
 
-#define AL_SSM_INLINE_POLL_US	500	/* Max spin-poll time per request */
+static unsigned int inline_poll_us = 500;
+module_param(inline_poll_us, uint, 0644);
+MODULE_PARM_DESC(inline_poll_us, "Max spin-poll time per request before handing to the worker (us)");
 
 /* One hardware completion consumed: counters + stall clock. Caller holds
  * chan->lock. */
@@ -544,7 +546,7 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	rctx->finished = false;
 	spin_unlock_irqrestore(&chan->lock, flags);
 
-	deadline = ktime_add_us(ktime_get(), AL_SSM_INLINE_POLL_US);
+	deadline = ktime_add_us(ktime_get(), inline_poll_us);
 	for (;;) {
 		spin_lock_irqsave(&chan->lock, flags);
 		al_ssm_service_locked(dev, &done);
@@ -555,6 +557,10 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 			rc = rctx->finished ? rctx->status : -EINPROGRESS;
 			spin_unlock_irqrestore(&chan->lock, flags);
 			al_ssm_run_done(&done);
+			/* Nothing else arms the worker for a request that
+			 * outlived the inline window: it would never complete. */
+			if (rc == -EINPROGRESS)
+				al_ssm_schedule_poll(dev, 0);
 			return rc;
 		}
 		spin_unlock_irqrestore(&chan->lock, flags);
