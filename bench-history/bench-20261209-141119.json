@@ -1,0 +1,80 @@
+{
+  "timestamp": "2026-12-09T14:11:19+11:00",
+  "commit": "8bf3936-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "crypt default seq-write-1M",
+      "ok": true,
+      "detail": "545.5 MB/s 520 iops clat 15174 us cpu 57%"
+    },
+    {
+      "name": "crypt default seq-read-1M",
+      "ok": true,
+      "detail": "1129.8 MB/s 1077 iops clat 6506 us cpu 90%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-write-1M",
+      "ok": true,
+      "detail": "515.1 MB/s 491 iops clat 16010 us cpu 87%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-read-1M",
+      "ok": true,
+      "detail": "757.7 MB/s 723 iops clat 9947 us cpu 96%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-write-1M",
+      "ok": true,
+      "detail": "518.4 MB/s 494 iops clat 15969 us cpu 58%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-read-1M",
+      "ok": true,
+      "detail": "1168.7 MB/s 1115 iops clat 6289 us cpu 85%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-write-1M",
+      "ok": false,
+      "detail": "ssh call timed out after 25s - if this was the crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry (limit 25s)"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-read-1M",
+      "ok": false,
+      "detail": "fio failed: ssh: connect to host 192.168.25.41 port 22: Connection timed out"
+    },
+    {
+      "name": "crypt xts-aes-lib",
+      "ok": true,
+      "detail": "n/a: dm-crypt rejected capi:xts-aes-lib-plain64: ssh: connect to host 192.168.25.41 port 22: No route to host"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm 4k",
+      "ok": true,
+      "detail": "n/a: dm-crypt rejected capi:xts-aes-al-ssm-plain64: ssh: connect to host 192.168.25.41 port 22: No route to host"
+    },
+    {
+      "name": "crypt xts-aes-ce 4k",
+      "ok": true,
+      "detail": "n/a: dm-crypt rejected capi:xts-aes-ce-plain64: ssh: connect to host 192.168.25.41 port 22: No route to host"
+    },
+    {
+      "name": "ssm dm-crypt 4x16 MiB",
+      "ok": true,
+      "detail": "submitted 25150268, completed 25150268, errors 0"
+    }
+  ],
+  "metrics": {
+    "crypt default seq-write-1M": 545.489861,
+    "crypt default seq-read-1M": 1129.816267,
+    "crypt xts-aes-al-ssm seq-write-1M": 515.073431,
+    "crypt xts-aes-al-ssm seq-read-1M": 757.741577,
+    "crypt xts-aes-ce seq-write-1M": 518.424183,
+    "crypt xts-aes-ce seq-read-1M": 1168.730794
+  },
+  "info": {
+    "crypt xts-aes-al-ssm": "al_ssm 24885064 req: submit 0 ns/req, spin 0 ns/req, lockwait 0 ns/req, inline 45014 async 24840050 irqs 0 polls 2184692 batch 1.4"
+  },
+  "all_ok": false
+}

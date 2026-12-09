@@ -1838,7 +1838,9 @@ def bench_crypt_impls(
         run(f"echo 0 > {SSM_STATS}", 10)
 
 
-CRYPT_PERF_S = 2  # perf record wraps the whole fio run: 2 s is enough samples at 1M req/s
+CRYPT_PERF_S = (
+    2  # perf record wraps the whole fio run: 2 s is enough samples at 1M req/s
+)
 CRYPT_PERF_ARGS = (
     ("xts-aes-al-ssm", "capi:xts-aes-al-ssm-plain64", ""),
     ("xts-aes-al-ssm 4k", "capi:xts-aes-al-ssm-plain64", " 1 sector_size:4096"),
@@ -1860,7 +1862,9 @@ def bench_crypt_perf(host: str, password: str, report: Report) -> None:
         )
         tag = f"cryptperf {name}"
         if rc != 0:
-            report.add(tag, True, f"n/a: dm-crypt rejected {spec}: {out.strip()[-150:]}")
+            report.add(
+                tag, True, f"n/a: dm-crypt rejected {spec}: {out.strip()[-150:]}"
+            )
         else:
             rc, out = run(
                 "cd /dev/shm && perf record -q -a -g -o bench-crypt.perf -- "
@@ -1872,7 +1876,9 @@ def bench_crypt_perf(host: str, password: str, report: Report) -> None:
                 CRYPT_PERF_S + 60,
             )
             report.add(tag, rc == 0, "top symbols in snapshot info")
-            report.info[tag] = " | ".join(" ".join(ln.split()) for ln in out.strip().splitlines())
+            report.info[tag] = " | ".join(
+                " ".join(ln.split()) for ln in out.strip().splitlines()
+            )
         run(
             "dmsetup remove btbench 2>&1; "
             f"echo $(cat {CRYPT_STATE}) > /sys/class/zram-control/hot_remove; rm -f {CRYPT_STATE}",

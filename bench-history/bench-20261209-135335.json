@@ -1,0 +1,30 @@
+{
+  "timestamp": "2026-12-09T13:53:35+11:00",
+  "commit": "c3267f6-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "cryptperf xts-aes-al-ssm",
+      "ok": false,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "cryptperf xts-aes-al-ssm 4k",
+      "ok": false,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "cryptperf xts-aes-ce",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    }
+  ],
+  "metrics": {},
+  "info": {
+    "cryptperf xts-aes-al-ssm": "ssh call timed out after 62s - if this was the crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry",
+    "cryptperf xts-aes-al-ssm 4k": "ssh call timed out after 62s - if this was the crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry",
+    "cryptperf xts-aes-ce": "7.43% [k] lzo1x_1_do_compress.isra.0 | 6.98% [k] ce_aes_xts_encrypt | 6.84% [k] aes_encrypt_block4x | 4.65% [k] lzogeneric1x_1_compress.isra.0 | 4.23% [.] inflate_fast_neon | 4.17% [k] __pi_memset_generic | 3.86% [k] _raw_spin_unlock_irqrestore | 2.45% [k] __pi_memcpy_generic | 1.81% [k] finish_task_switch.isra.0 | 1.35% [.] chunkmemset_neon | 1.33% [k] crypt_convert_block_skcipher | 1.24% [k] _raw_spin_unlock | 1.21% [.] get_io_u | 1.21% [k] crypt_convert.isra.0 | CALLERS | # symbol: _raw_spin_unlock_irqrestore | 3.86% [k] _raw_spin_unlock_irqrestore | | | --0.84%--scsi_dispatch_cmd | scsi_queue_rq | blk_mq_dispatch_rq_list | __blk_mq_do_dispatch_sched | __blk_mq_sched_dispatch_requests | blk_mq_sched_dispatch_requests | | | --0.60%--blk_mq_run_work_fn | process_one_work | worker_thread | kthread | ret_from_fork"
+  },
+  "all_ok": false
+}

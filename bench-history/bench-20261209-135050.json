@@ -1,0 +1,30 @@
+{
+  "timestamp": "2026-12-09T13:50:50+11:00",
+  "commit": "c3267f6-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "cryptperf xts-aes-al-ssm",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "cryptperf xts-aes-al-ssm 4k",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "cryptperf xts-aes-ce",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    }
+  ],
+  "metrics": {},
+  "info": {
+    "cryptperf xts-aes-al-ssm": "31.49% [k] _raw_spin_unlock_irqrestore | 6.02% [k] lzo1x_1_do_compress.isra.0 | 5.64% [k] __pi_memset_generic | 5.08% [k] lzogeneric1x_1_compress.isra.0 | 3.91% [k] al_crypto_hw_sa_init_entry | 2.78% [k] handle_softirqs | 2.45% [k] al_ssm_prepare.constprop.0 | 2.30% [k] __pi_memcpy_generic | 2.05% [k] crypt_convert_block_skcipher | 1.75% [k] dma_direct_map_sg | 1.50% [k] dma_direct_unmap_sg | 1.31% [k] crypt_convert.isra.0 | 1.31% [k] __kmalloc_noprof | 1.24% [k] kcryptd_async_done",
+    "cryptperf xts-aes-al-ssm 4k": "12.26% [k] _raw_spin_unlock_irqrestore | 11.56% [k] lzo1x_1_do_compress.isra.0 | 10.24% [k] lzogeneric1x_1_compress.isra.0 | 6.61% [k] __pi_memset_generic | 4.23% [k] __pi_memcpy_generic | 2.41% [k] finish_task_switch.isra.0 | 2.24% [.] get_io_u | 1.74% [k] default_idle_call | 1.67% [k] handle_softirqs | 1.52% [k] _raw_spin_unlock | 1.22% [k] kmem_cache_alloc_noprof | 1.21% [.] get_cycles_per_msec | 1.11% [k] al_crypto_hw_sa_init_entry | 1.05% [k] zram_write_page",
+    "cryptperf xts-aes-ce": "10.56% [k] aes_encrypt_block4x | 9.73% [k] ce_aes_xts_encrypt | 9.59% [k] lzo1x_1_do_compress.isra.0 | 6.90% [k] lzogeneric1x_1_compress.isra.0 | 6.66% [k] __pi_memset_generic | 3.52% [k] __pi_memcpy_generic | 2.90% [k] finish_task_switch.isra.0 | 2.21% [k] _raw_spin_unlock_irqrestore | 1.97% [k] crypt_convert_block_skcipher | 1.73% [k] crypt_convert.isra.0 | 1.64% [.] get_io_u | 1.52% [k] kernel_neon_begin | 1.42% [k] default_idle_call | 1.31% [k] _raw_spin_unlock"
+  },
+  "all_ok": true
+}

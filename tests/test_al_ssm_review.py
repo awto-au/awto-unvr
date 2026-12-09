@@ -383,7 +383,9 @@ def test_hal_doorbell_rings_rx_before_tx():
     hal = (REPO / "modules" / "al_ssm" / "al_hal_ssm_crypto.c").read_text()
     body = hal[hal.index("int al_crypto_dma_doorbell(") :]
     body = body[: body.index("\n}\n")]
-    assert body.index("al_udma_desc_action_add(rx_udma_q") < body.index("al_ssm_dma_action")
+    assert body.index("al_udma_desc_action_add(rx_udma_q") < body.index(
+        "al_ssm_dma_action"
+    )
     # the legacy entry point still rings rx itself
     legacy = hal[hal.index("int al_crypto_dma_prepare(") :]
     assert "AL_TRUE" in legacy[: legacy.index("}")]
@@ -398,7 +400,9 @@ def test_completion_interrupt_is_optional_and_torn_down_before_quiesce():
     assert _pos(setup, "pci_enable_msix_exact") < _pos(setup, "request_irq")
     assert _pos(setup, "request_irq") < _pos(setup, "al_udma_iofic_config_ex")
     # the cause stays masked until the mode is configured; failure clears chan->irq
-    assert _pos(setup, "al_udma_iofic_config_ex") < _pos(setup, "al_udma_iofic_unmask_adv")
+    assert _pos(setup, "al_udma_iofic_config_ex") < _pos(
+        setup, "al_udma_iofic_unmask_adv"
+    )
     assert "dev->chan[q].irq = 0" in setup
     tear = _code(_func_body("al_ssm_irq_teardown"))
     assert _pos(tear, "al_udma_iofic_mask_adv") < _pos(tear, "free_irq")
@@ -427,8 +431,11 @@ def test_every_hal_call_names_the_requests_queue():
     code = _code(SRC)
     # one lock, ring, pending list, backlog and timer per queue; no queue 0 left
     assert "dev->channel" not in code and "&dev->channel" not in code
-    for call in ("al_crypto_dma_prepare_nodb", "al_crypto_dma_doorbell",
-                 "al_crypto_dma_completion"):
+    for call in (
+        "al_crypto_dma_prepare_nodb",
+        "al_crypto_dma_doorbell",
+        "al_crypto_dma_completion",
+    ):
         for m in re.finditer(rf"{call}\(([^;]*);", code):
             assert "chan->qid" in m.group(1), m.group(0)
     assert "rctx->chan = &dev->chan[raw_smp_processor_id() % dev->nq]" in _code(
