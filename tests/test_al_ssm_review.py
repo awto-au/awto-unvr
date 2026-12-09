@@ -438,6 +438,26 @@ def test_every_hal_call_names_the_requests_queue():
     assert "rctx->chan" in _func_body("al_ssm_submit_and_poll")
 
 
+def test_only_an_idle_lone_request_spins_and_stats_are_opt_in():
+    body = _code(_func_body("al_ssm_submit_and_poll"))
+    assert "chan->pending_count > 1 || streaming || !inline_poll_us" in body
+    assert "streaming = now - chan->last_submit_ns" in body
+    # the timing counters cost CPU: only under the stats parameter
+    assert re.search(r"static bool stats;", _code(SRC))
+    for m in re.finditer(r"ktime_get_ns\(\)", _code(SRC)):
+        pre = _code(SRC)[max(0, m.start() - 60) : m.start()]
+        assert "stats" in pre, pre
+
+
+def test_sa_is_built_at_setkey_not_per_request():
+    prep = _code(_func_body("al_ssm_prepare"))
+    assert "al_crypto_hw_sa_init(" not in prep and "memset(&sa" not in prep
+    assert "ctx->sa_tmpl" in prep and "al_crypto_hw_sa_set_enc_iv" in prep
+    for fn in ("al_ssm_xts_setkey", "al_ssm_cbc_setkey"):
+        assert "al_ssm_build_sa(ctx)" in _func_body(fn), fn
+    assert "memzero_explicit(&ctx->sa_tmpl" in _func_body("al_ssm_exit_tfm")
+
+
 def test_tfm_holds_a_device_reference():
     assert "al_ssm_dev_get()" in _func_body("al_ssm_init_tfm")
     assert "al_ssm_dev_put(ctx->dev)" in _func_body("al_ssm_exit_tfm")

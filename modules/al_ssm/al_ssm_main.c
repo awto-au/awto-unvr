@@ -168,7 +168,6 @@ static int al_ssm_prepare(struct al_ssm_reqctx *rctx, struct al_ssm_ctx *ctx,
 			  struct skcipher_request *req, enum al_crypto_dir dir)
 {
 	struct al_ssm_dev *dev = ctx->dev;
-	struct al_crypto_sa sa;
 	unsigned int nbytes = req->cryptlen;
 	int rc, mapped;
 
@@ -219,20 +218,9 @@ static int al_ssm_prepare(struct al_ssm_reqctx *rctx, struct al_ssm_ctx *ctx,
 			goto err;
 	}
 
-	memset(&sa, 0, sizeof(sa));
-	sa.sa_op = AL_CRYPT_ENC;
-	sa.enc_type = ctx->enc_type;
-	sa.aes_ksize = ctx->aes_ksize;
-	if (ctx->enc_type == AL_CRYPT_AES_XTS || ctx->enc_type == AL_CRYPT_AES_CTR)
-		sa.cntr_size = AL_CRYPT_CNTR_128_BIT;
-	memcpy(sa.enc_key, ctx->key, min_t(unsigned int, ctx->keylen, sizeof(sa.enc_key)));
-	if (ctx->enc_type == AL_CRYPT_AES_XTS)
-		memcpy(sa.enc_xts_tweak_key, ctx->xts_key,
-		       min_t(unsigned int, ctx->keylen, sizeof(sa.enc_xts_tweak_key)));
-	memcpy(sa.enc_iv, req->iv, AES_BLOCK_SIZE);
-
-	memset(&rctx->hw, 0, sizeof(rctx->hw));
-	al_crypto_hw_sa_init(&sa, &rctx->hw.sa);
+	/* The key-dependent SA was built at setkey; only the IV is per request. */
+	memcpy(&rctx->hw.sa, &ctx->sa_tmpl, sizeof(rctx->hw.sa));
+	al_crypto_hw_sa_set_enc_iv(&rctx->hw.sa, req->iv);
 	memcpy(rctx->hw.iv, req->iv, AES_BLOCK_SIZE);
 
 	rctx->hw_dma = dma_map_single(dev->dev, &rctx->hw, sizeof(rctx->hw),
@@ -295,6 +283,15 @@ MODULE_PARM_DESC(safety_poll_us, "Poll period when the completion interrupt is e
 static unsigned int queues = AL_SSM_MAX_QUEUES;
 module_param(queues, uint, 0444);
 MODULE_PARM_DESC(queues, "UDMA queues used, 1..4 (default 4)");
+
+/* Back-to-back submitters (a dm-crypt bio) must not each wait out the engine: 10x its ~3 us loop. */
+static unsigned int stream_us = 30;
+module_param(stream_us, uint, 0644);
+MODULE_PARM_DESC(stream_us, "A submit within this of the previous one on the queue never spins (us)");
+
+static bool stats;
+module_param(stats, bool, 0644);
+MODULE_PARM_DESC(stats, "Time submit/lock/spin sections into devlink (costs ~4% CPU; default off)");
 
 static bool use_irq;
 module_param(use_irq, bool, 0444);
@@ -366,7 +363,7 @@ static int al_ssm_hw_submit_locked(struct al_ssm_chan *chan,
 	if (chan->pending_count >= AL_SSM_MAX_IN_FLIGHT)
 		return -ENOSPC;
 
-	t0 = ktime_get_ns();
+	t0 = stats ? ktime_get_ns() : 0;
 	rc = al_crypto_dma_prepare_nodb(&dev->ssm_dma, chan->qid, &rctx->xaction);
 	if (rc)
 		return -ENOSPC;
@@ -377,7 +374,8 @@ static int al_ssm_hw_submit_locked(struct al_ssm_chan *chan,
 		al_ssm_db_flush_locked(chan);
 	else
 		al_ssm_arm_poll_locked(chan);
-	atomic64_add(ktime_get_ns() - t0, &dev->stat_submit_ns);
+	if (stats)
+		atomic64_add(ktime_get_ns() - t0, &dev->stat_submit_ns);
 	atomic64_inc(&dev->stat_submitted);
 
 	/* Completions are FIFO: pending order is ring order. */
@@ -553,11 +551,16 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	LIST_HEAD(done);
 	unsigned long flags;
 	ktime_t deadline;
-	u64 spin_start, t0 = ktime_get_ns();
+	u64 spin_start = 0, now, t0 = stats ? ktime_get_ns() : 0;
+	bool streaming;
 	int rc;
 
 	spin_lock_irqsave(&chan->lock, flags);
-	atomic64_add(ktime_get_ns() - t0, &dev->stat_lock_wait_ns);
+	if (stats)
+		atomic64_add(ktime_get_ns() - t0, &dev->stat_lock_wait_ns);
+	now = ktime_get_mono_fast_ns();
+	streaming = now - chan->last_submit_ns < (u64)stream_us * NSEC_PER_USEC;
+	chan->last_submit_ns = now;
 
 	/* Checked under the lock remove takes to set it: no HW access after. */
 	if (chan->stopping) {
@@ -592,8 +595,8 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 		return rc;
 	}
 
-	if (chan->pending_count > 1 || !inline_poll_us) {
-		/* Others in flight: their completions are this CPU's to reap later. */
+	if (chan->pending_count > 1 || streaming || !inline_poll_us) {
+		/* Others in flight, or a burst: completions are reaped by the next submit or the timer. */
 		atomic64_inc(&dev->stat_async);
 		al_ssm_arm_poll_locked(chan);
 		spin_unlock_irqrestore(&chan->lock, flags);
@@ -606,7 +609,8 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	spin_unlock_irqrestore(&chan->lock, flags);
 	al_ssm_run_done(&done);
 
-	spin_start = ktime_get_ns();
+	if (stats)
+		spin_start = ktime_get_ns();
 	deadline = ktime_add_us(ktime_get(), inline_poll_us);
 	for (;;) {
 		spin_lock_irqsave(&chan->lock, flags);
@@ -625,7 +629,8 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 				atomic64_inc(&dev->stat_inline_done);
 			}
 			spin_unlock_irqrestore(&chan->lock, flags);
-			atomic64_add(ktime_get_ns() - spin_start, &dev->stat_spin_ns);
+			if (stats)
+				atomic64_add(ktime_get_ns() - spin_start, &dev->stat_spin_ns);
 			al_ssm_run_done(&done);
 			return rc;
 		}
@@ -929,6 +934,7 @@ static void al_ssm_exit_tfm(struct crypto_skcipher *tfm)
 
 	memzero_explicit(ctx->key, sizeof(ctx->key));
 	memzero_explicit(ctx->xts_key, sizeof(ctx->xts_key));
+	memzero_explicit(&ctx->sa_tmpl, sizeof(ctx->sa_tmpl));
 	crypto_free_skcipher(ctx->fallback);
 	al_ssm_dev_put(ctx->dev);
 	atomic_dec(&g_ssm_tfms);
@@ -943,6 +949,26 @@ static int al_ssm_setkey_fallback(struct crypto_skcipher *tfm, const u8 *key,
 	crypto_skcipher_set_flags(ctx->fallback,
 				  crypto_skcipher_get_flags(tfm) & CRYPTO_TFM_REQ_MASK);
 	return crypto_skcipher_setkey(ctx->fallback, key, keylen);
+}
+
+/* SA for this key: every field the request does not change. */
+static void al_ssm_build_sa(struct al_ssm_ctx *ctx)
+{
+	struct al_crypto_sa sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_op = AL_CRYPT_ENC;
+	sa.enc_type = ctx->enc_type;
+	sa.aes_ksize = ctx->aes_ksize;
+	if (ctx->enc_type == AL_CRYPT_AES_XTS || ctx->enc_type == AL_CRYPT_AES_CTR)
+		sa.cntr_size = AL_CRYPT_CNTR_128_BIT;
+	memcpy(sa.enc_key, ctx->key, min_t(unsigned int, ctx->keylen, sizeof(sa.enc_key)));
+	if (ctx->enc_type == AL_CRYPT_AES_XTS)
+		memcpy(sa.enc_xts_tweak_key, ctx->xts_key,
+		       min_t(unsigned int, ctx->keylen, sizeof(sa.enc_xts_tweak_key)));
+	memset(&ctx->sa_tmpl, 0, sizeof(ctx->sa_tmpl));
+	al_crypto_hw_sa_init(&sa, &ctx->sa_tmpl);
+	memzero_explicit(&sa, sizeof(sa));
 }
 
 static int al_ssm_xts_setkey(struct crypto_skcipher *tfm, const u8 *key, unsigned int keylen)
@@ -964,6 +990,7 @@ static int al_ssm_xts_setkey(struct crypto_skcipher *tfm, const u8 *key, unsigne
 	ctx->keylen = half;
 	memcpy(ctx->key, key, half);
 	memcpy(ctx->xts_key, key + half, half);
+	al_ssm_build_sa(ctx);
 	return 0;
 }
 
@@ -994,6 +1021,7 @@ static int al_ssm_cbc_setkey(struct crypto_skcipher *tfm, const u8 *key, unsigne
 		return ret;
 	ctx->keylen = keylen;
 	memcpy(ctx->key, key, keylen);
+	al_ssm_build_sa(ctx);
 	return 0;
 }
 

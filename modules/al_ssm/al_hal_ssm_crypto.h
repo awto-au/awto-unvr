@@ -826,6 +826,9 @@ struct al_crypto_icrc_cfg {
 void al_crypto_hw_sa_init(struct al_crypto_sa *sa,
 			 struct al_crypto_hw_sa *hw_sa);
 
+/** Write only the encryption IV of an already initialized SA (same layout as init). */
+void al_crypto_hw_sa_set_enc_iv(struct al_crypto_hw_sa *hw_sa, uint8_t *iv);
+
 /**
  * Prepare crypto/auth transaction to the HW
  *

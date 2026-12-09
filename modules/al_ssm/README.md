@@ -66,14 +66,14 @@ cat /proc/crypto | grep -A5 "xts-aes-al-ssm"
 # Should show:
 #   driver       : xts-aes-al-ssm
 #   module       : al_ssm
-#   priority     : 400
+#   priority     : 250
 #   type         : skcipher
 
 ```
 
 ## Who can reach it
 
-- Priority 400 beats ARM64 CE (300): a lookup by the generic name picks al_ssm first.
+- Priority: see the Performance section; the generic name resolves to the highest.
 - AF_ALG cannot reach it on kernels >= 7.2: it allocates with
   `AF_ALG_CRYPTOAPI_MASK` (`include/crypto/if_alg.h`), which excludes
   `ASYNC | KERN_DRIVER_ONLY | ALLOCATES_MEMORY` (#267). fscrypt masks `ASYNC` out too.
@@ -86,6 +86,16 @@ cat /proc/crypto | grep -A5 "xts-aes-al-ssm"
   need more than `AL_SSM_MAX_DATA_BUFS` descriptors, failed DMA mappings.
   `devlink health diagnose ... reporter ssm` counts them as `fallback`.
 - Rejected with `-EINVAL`: CBC length not a multiple of 16, XTS length under 16.
+
+## Submit and completion path (#412)
+
+- One submission channel per UDMA queue (`queues=` 1..4, default 4): own `chan->lock`, ring, pending list, backlog, poll timer, interrupt. A request uses the queue of the CPU that submitted it and completes there.
+- `al_ssm_prepare` (outside the lock): DMA maps, SA/IV, the full HAL transaction. Locked section: write descriptors, publish.
+- Doorbell: rung at once when the queue is idle, else after `AL_SSM_DB_BATCH` (8) requests, else by the poll timer (`poll_us`, 20). `submitted / doorbells` in devlink = batch size.
+- Inline spin (`inline_poll_us`, 50): only a request that is alone on its queue spins; any other returns `-EINPROGRESS`.
+- Completion: any submitter reaps first; the soft hrtimer polls while work is outstanding; `use_irq=1` adds the per-queue MSI-X completion (entry 3+q, IOFIC group B bit q), then the timer is a `safety_poll_us` net.
+- A request that is not completed inline always has the timer armed (6cf8d34: nothing else would complete it).
+- devlink counters: `submit_ns`, `lock_wait_ns`, `spin_ns` (totals; divide by `submitted`), `inline_done`, `async`, `doorbells`, `irqs`.
 
 ## Diagnostics (devlink)
 

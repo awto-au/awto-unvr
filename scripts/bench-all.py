@@ -1788,8 +1788,16 @@ def _ssm_split(before: dict[str, str], after: dict[str, str]) -> str:
     )
 
 
-def bench_crypt_impls(host: str, password: str, report: Report) -> None:
+SSM_STATS = "/sys/module/al_ssm/parameters/stats"
+
+
+def bench_crypt_impls(
+    host: str, password: str, report: Report, stats: bool = False
+) -> None:
+    """stats: time the al_ssm submit/lock/spin sections (costs ~4% CPU, so off for headline runs)."""
     run = lambda s, t: run_remote(host, password, s, timeout=t)  # noqa: E731
+    if stats:
+        run(f"echo 1 > {SSM_STATS}", 10)
     for name, spec, *opts in CRYPT_IMPLS:
         key = secrets.token_hex(64)
         extra = opts[0] if opts else ""
@@ -1826,6 +1834,8 @@ def bench_crypt_impls(host: str, password: str, report: Report) -> None:
         )
         if ssm_before:
             report.info[tag] = _ssm_split(ssm_before, _ssm_diag(run))
+    if stats:
+        run(f"echo 0 > {SSM_STATS}", 10)
 
 
 CRYPT_PERF_S = 2  # perf record wraps the whole fio run: 2 s is enough samples at 1M req/s
@@ -3753,7 +3763,7 @@ def run_subtests(
         bench_hash(host, pw, report)
         bench_btrfs_ram(host, pw, report)
     if args.crypt_impls:
-        bench_crypt_impls(host, pw, report)
+        bench_crypt_impls(host, pw, report, stats=args.crypt_stats)
     if args.crypt_perf:
         bench_crypt_perf(host, pw, report)
     if not args.skip_dma:
@@ -4094,6 +4104,11 @@ def main() -> int:
         "--crypt-impls",
         action="store_true",
         help="dm-crypt aes-xts per kernel driver on a zram device (no disk)",
+    )
+    ap.add_argument(
+        "--crypt-stats",
+        action="store_true",
+        help="with --crypt-impls: time al_ssm's submit/lock/spin sections (stats=1, ~4%% CPU)",
     )
     ap.add_argument(
         "--crypt-perf",

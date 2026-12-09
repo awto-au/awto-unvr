@@ -1138,6 +1138,12 @@ void al_crypto_hw_sa_init(struct al_crypto_sa *sa,
     			sa_idx ? AL_TRUE : AL_FALSE);
 }
 
+void al_crypto_hw_sa_set_enc_iv(struct al_crypto_hw_sa *hw_sa, uint8_t *iv)
+{
+	al_crypto_sa_copy(&hw_sa->sa_word[CRYPT_SAD_ENC_IV_SWORD], iv,
+			  CRYPT_SAD_ENC_IV_SIZE);
+}
+
 /******************************************************************************
  *****************************************************************************/
 static int al_crypto_dma_prepare_ex(struct al_ssm_dma *dma, uint32_t qid,

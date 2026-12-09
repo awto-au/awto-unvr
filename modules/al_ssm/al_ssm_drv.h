@@ -123,6 +123,7 @@ struct al_ssm_chan {
 	struct tasklet_struct irq_tasklet;
 	int irq;			/* MSI-X vector, 0 = polling only */
 	char irq_name[16];
+	u64 last_submit_ns;	/* chan->lock: when the previous request was submitted */
 	unsigned long stall_clock;	/* jiffies: last completion, or work became outstanding */
 	bool stall_reported;
 	void *tx_ring;
@@ -150,6 +151,7 @@ struct al_ssm_ctx {
 	u8 key[AES_MAX_KEY_SIZE];
 	u8 xts_key[AES_MAX_KEY_SIZE];
 	unsigned int keylen;
+	struct al_crypto_hw_sa sa_tmpl;	/* everything but the IV, built at setkey */
 };
 
 struct al_ssm_dev {
@@ -182,7 +184,7 @@ struct al_ssm_dev {
 	atomic64_t stat_doorbells;	/* doorbell pairs rung; submitted/doorbells = batch */
 	atomic64_t stat_irqs;		/* completion interrupts taken */
 	atomic64_t stat_async;		/* returned -EINPROGRESS, completed by a reaper */
-	atomic64_t stat_submit_ns;	/* time inside al_ssm_hw_submit_locked (#412) */
+	atomic64_t stat_submit_ns;	/* stats=1 only */	/* time inside al_ssm_hw_submit_locked (#412) */
 	atomic64_t stat_lock_wait_ns;	/* time submitters waited for chan->lock */
 	atomic64_t stat_spin_ns;	/* time submitters spent spinning on their request */
 	unsigned long last_completion;	/* jiffies, 0 = none since probe */
