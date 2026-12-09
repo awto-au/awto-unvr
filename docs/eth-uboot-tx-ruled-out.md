@@ -1,3 +1,33 @@
+# U-Boot 10G tftp ~5 s stall: SOLVED 2026-12-09 (#408)
+
+- **Symptom:** `tftpboot` over the 10G port ran 248 KiB/s (one 5 s stall) in ~20-80 % of runs, else ~35 MiB/s. Same on `dhcp` (BOOTP 1-5 unanswered) and 1G.
+- **Root cause: every eth `start()` re-ran the full bring-up (FLR, SFP/SerDes init, `al_eth_mac_config` with its PCS reset + mux/clk writes).** Each re-init glitched TX; the upstream switch re-converged (STP TCN seen on sw1 `lan5` per stalled run, `dmesg | grep tcn`), dropping frames ~4.5 s. U-Boot's 5 s ARP/tftp retry then fired. Not an RX/TX ring bug.
+- **Fix:** FLR, SFP check, SerDes init and `al_eth_mac_config` run once per boot (`hw_cfg_done`); later starts only re-init UDMA queues + rings. Result: 0 stalls in 150 back-to-back tftpboots (warm) and 30 cold (first activation + 29 more); dhcp bound in 100 ms.
+- **Evidence that led here (2026-12-09, tools: `scripts/uboot-tftp-loop.py`, sw1 TCN count, host `dumpcap` on enp7s0):**
+  - Wire capture: box sends nothing for ~5 s after start, then RRQ/ARP at +5 s; transfer itself takes 26 ms. Stall = 1 lost first frame + retry, not a slow transfer.
+  - Stalled run <=> sw1 `lan5` `received tcn bpdu` +1 (5 stalls of 6 runs <=> 5 TCNs). Fast runs: no TCN.
+  - MAC counted frames out (`ifOutBroadcast`) that never reached the host: lost after the MAC.
+  - PCS latched link status (clause 45 stat1/baser1) identical in all 101 runs: box RX lock never dropped.
+
+## #408 leads, all tested
+
+| Lead | Verdict |
+|---|---|
+| RX drop in MAC/EC/UDMA | No. `sw == ec_rxf_in == udma0 in/out` every run; `drop_q_full`/`drop_sop` 0; no FCS/pause counters |
+| RX descriptor doorbell before flush (stale descriptor prefetch) | Real ordering bug, fixed as hardening; stalls unchanged |
+| RX buffer invalidated before completion (stale-line read) | Real hazard, fixed as hardening; no DATA block-number anomaly ever seen, stalls unchanged |
+| RX ring starved at stall | No. At stall `rcrhp == next_cdesc`, `rdcp`..`rdrtp` = 4 free buffers |
+| Multi-desc / error RX | No. No `ndesc != 1`, no `AL_ETH_RX_ERROR` in any run |
+| tftp window / block size | Not applicable: `TFTP_WINDOWSIZE=1`, blocksize 1468, lockstep |
+| Host NIC ARP flux (3 NICs answer for .30, `arp_ignore=0`) | Real on the dev host; not the cause (stalls vanished with the driver fix, host unchanged) |
+| FLR alone | Not sufficient: skipping only FLR left 2-9 stalls / 100 |
+| SFP check + SerDes EQ re-apply alone | Not sufficient: skipping them left 9 / 100 |
+| Link bounce seen by box PCS | No. PCS latched status clean in all stalled runs; bounce is on the switch side of our TX |
+
+## Hardening not done
+
+- tftp timeout (`CONFIG_NET_RETRY`/`tftptimeout`) left at upstream default: it was not the fix.
+
 # U-Boot al_eth 10G TX: SOLVED 2026-12-09 (#407), history below (#253)
 
 - **Root cause: U-Boot hardcoded `rev_id = AL_ETH_REV_ID_2` for both ports; the 10G function is PCI rev 3** (1G is rev 2).

@@ -259,7 +259,7 @@ static int alu_eth_cfg_write(void *handle, int where, uint32_t val)
  * today with no FLR at all - see priv->want_flr. */
 static int alu_eth_flr(struct udevice *dev, struct alu_eth_priv *priv)
 {
-	if (!priv->want_flr)
+	if (!priv->want_flr || priv->hw_cfg_done)
 		return 0;
 
 	return al_eth_flr_rmn_restore_params(alu_eth_cfg_read, alu_eth_cfg_write,
@@ -329,13 +329,12 @@ static int alu_eth_rx_ring_prime(struct udevice *dev,
 		}
 	}
 
-	al_eth_rx_buffer_action(priv->rx_q, ALU_ETH_RX_BUFFERS);
-
 	/* RX buffers are about to be DMA-written: drop stale dirty lines, and
-	 * publish the just-posted descriptors before the MAC pulls them. */
+	 * publish the descriptors BEFORE the doorbell. */
 	for (i = 0; i < ALU_ETH_RX_BUFFERS; i++)
 		alu_eth_cache_inval(priv->rx_buf[i], PKTSIZE_ALIGN);
 	alu_eth_cache_flush(priv->desc_block, ALU_ETH_DESC_BLOCK_SIZE);
+	al_eth_rx_buffer_action(priv->rx_q, ALU_ETH_RX_BUFFERS);
 
 	return 0;
 }
@@ -426,10 +425,14 @@ int alu_eth_core_init(struct udevice *dev, struct alu_eth_priv *priv)
 	/* No al_eth_mac_link_config: stock skips it for external-PHY RGMII (the
 	 * AR8033 drives the link and the MAC follows via RGMII in-band) and the
 	 * 10G speed is fixed by the SerDes/PCS. Forcing it wedged the UDMA TX. */
-	rc = al_eth_mac_config(&priv->adapter, priv->mac_mode);
-	if (rc) {
-		dev_err(dev, "al_eth_mac_config failed: %d\n", rc);
-		return rc;
+	/* Once per boot: re-running it (PCS reset, mux/clk writes) glitches TX, the
+	 * upstream switch re-converges for ~4.5 s and tftp stalls on its 5 s timeout (#408). */
+	if (!priv->hw_cfg_done) {
+		rc = al_eth_mac_config(&priv->adapter, priv->mac_mode);
+		if (rc) {
+			dev_err(dev, "al_eth_mac_config failed: %d\n", rc);
+			return rc;
+		}
 	}
 
 	al_eth_regdump(&priv->adapter, "after_mac_config");
@@ -454,6 +457,7 @@ int alu_eth_core_init(struct udevice *dev, struct alu_eth_priv *priv)
 	}
 
 	al_eth_regdump(&priv->adapter, "after_mac_start");
+	priv->hw_cfg_done = true;
 	return 0;
 }
 
@@ -571,11 +575,14 @@ int alu_eth_core_recv(struct udevice *dev, int flags, uchar **packetp)
 
 	memset(&pkt, 0, sizeof(pkt));
 	alu_eth_cache_inval(priv->desc_block, ALU_ETH_DESC_BLOCK_SIZE);
-	alu_eth_cache_inval(priv->rx_buf[priv->rx_head], PKTSIZE_ALIGN);
 
 	ndesc = al_eth_pkt_rx(priv->rx_q, &pkt);
 	if (!ndesc)
 		return -EAGAIN;
+
+	/* Invalidate after the completion is seen: a line prefetched before it holds
+	 * the buffer's previous packet. */
+	alu_eth_cache_inval(priv->rx_buf[priv->rx_head], PKTSIZE_ALIGN);
 
 	if (pkt.flags & AL_ETH_RX_ERROR) {
 		alu_eth_core_free_pkt(dev, NULL, 0);	/* recycle, drop */
@@ -604,8 +611,9 @@ int alu_eth_core_free_pkt(struct udevice *dev, uchar *packet, int length)
 		return rc;
 	}
 
-	al_eth_rx_buffer_action(priv->rx_q, 1);
+	/* Descriptor visible before the doorbell: the engine prefetches on tail update. */
 	alu_eth_cache_flush(priv->desc_block, ALU_ETH_DESC_BLOCK_SIZE);
+	al_eth_rx_buffer_action(priv->rx_q, 1);
 
 	if (++priv->rx_head == ALU_ETH_RX_BUFFERS)
 		priv->rx_head = 0;

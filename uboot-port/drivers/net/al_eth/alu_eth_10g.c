@@ -112,11 +112,13 @@ static int alu_eth_10g_do_start(struct udevice *dev)
 	/* SerDes lane before the core's MAC config, so the electrical lane is
 	 * live when the MAC selects the KR mux - stock's order. The PCS has a
 	 * single owner (al_eth_mac_config); this call does the lane only. */
-	alu_eth_10g_sfp_check(dev);
+	if (!p->core.hw_cfg_done) {
+		alu_eth_10g_sfp_check(dev);
 
-	rc = al_serdes_10g_init();
-	if (rc)
-		dev_warn(dev, "al_serdes_10g_init failed: %d (continuing)\n", rc);
+		rc = al_serdes_10g_init();
+		if (rc)
+			dev_warn(dev, "al_serdes_10g_init failed: %d (continuing)\n", rc);
+	}
 
 	rc = alu_eth_core_init(dev, &p->core);
 	if (rc)

@@ -50,6 +50,8 @@ struct alu_eth_priv {
 	 * 1G path passes traffic today without one, and adding it there would
 	 * change the only path currently proven on hardware. */
 	bool				want_flr;
+	/* FLR + MAC/PCS config ran once; later starts leave them alone (#408) */
+	bool				hw_cfg_done;
 	bool				regdumped;	/* one regdump per start (#253) */
 	bool				started;	/* start() fully succeeded */
 	bool				engine_up;	/* UDMA/MAC live: stop() must tear down */
