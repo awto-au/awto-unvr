@@ -90,59 +90,6 @@ int al_thermal_sensor_handle_init(
 	void __iomem			*pbs_regs_base);
 
 /**
- * @brief Set SW digital trimming
- *
- * @param thermal_sensor_handle
- *		thermal_sensor handle
- * @param trim
- *		the required auxiliary trimming (process dependent, usually
- *		obtained from eFuse, default value is 8)
- */
-void al_thermal_sensor_trim_set(
-	struct al_thermal_sensor_handle *thermal_sensor_handle,
-	unsigned int			trim);
-
-/**
- * @brief Set low and high temperature thresholds for interrupt generation
- *
- * @param thermal_sensor_handle
- *		thermal_sensor handle
- * @param low_temp_threshold
- *		low temperature threshold in celsius degrees
- *		a value of AL_THERMAL_SENSOR_LOW_THRESHOLD_DISABLE disables
- *		the threshold
- * @param high_temp_threshold
- *		high temperature threshold in celsius degrees
- *		a value of AL_THERMAL_SENSOR_HIGH_THRESHOLD_DISABLE disables
- *		the threshold
- */
-void al_thermal_sensor_threshold_config(
-	struct al_thermal_sensor_handle *thermal_sensor_handle,
-	int				low_temp_threshold,
-	int				high_temp_threshold);
-
-
-/**
- * @brief Get low and high temperature thresholds for interrupt generation
- *
- * @param thermal_sensor_handle
- *		thermal_sensor handle
- * @param low_temp_threshold
- *		pointer for low temperature threshold in celsius degrees
- *		a value of AL_THERMAL_SENSOR_LOW_THRESHOLD_DISABLE means
- *		the threshold is disabled. can be NULL.
- * @param high_temp_threshold
- *		pointer for high temperature threshold in celsius degrees
- *		a value of AL_THERMAL_SENSOR_HIGH_THRESHOLD_DISABLE means
- *		the threshold is disabled. can be NULL.
- */
-void al_thermal_sensor_threshold_get(
-	struct al_thermal_sensor_handle *thermal_sensor_handle,
-	int				*low_temp_threshold,
-	int				*high_temp_threshold);
-
-
-/**
  * @brief Power up/down and enable/disable the thermal sensor unit
  *
  * @param thermal_sensor_handle
@@ -164,15 +111,6 @@ void al_thermal_sensor_enable_set(
  * @return non zero if the thermal sensor is ready
  */
 int al_thermal_sensor_is_ready(
-	struct al_thermal_sensor_handle	*thermal_sensor_handle);
-
-/**
- * @brief Trigger single sample
- *
- * @param thermal_sensor_handle
- *		thermal_sensor handle
- */
-void al_thermal_sensor_trigger_once(
 	struct al_thermal_sensor_handle	*thermal_sensor_handle);
 
 /**
