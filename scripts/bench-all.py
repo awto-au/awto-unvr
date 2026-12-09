@@ -2914,7 +2914,8 @@ def bench_dma(
 
 
 def _bench_dma_phases(host, password, iterations, report, reload, pq, quick) -> None:
-    ok = _dma_phase(host, password, report, "copy+xor", iterations, 16384, metrics=True)
+    # 8 KiB: pq0 (on by default, #169) refuses Q ops over 8 KiB
+    ok = _dma_phase(host, password, report, "copy+xor", iterations, 8192, metrics=True)
     ok = ok and _dma_phase(
         host,
         password,
@@ -2927,7 +2928,7 @@ def _bench_dma_phases(host, password, iterations, report, reload, pq, quick) -> 
     )
     if ok and reload:
         # Waits for: rmmod/modprobe, ~ms each. Limit = connect + slack.
-        opt = "enable_pq=1" if pq else ""
+        opt = "enable_pq=1" if pq else "enable_pq=0"
         rc, out = run_remote(
             host,
             password,
@@ -3019,7 +3020,7 @@ head -c {mib * 1024 * 1024} /dev/urandom > {SSM_PATTERN}
 truncate -s {mib}M {SSM_BACKING}
 LOOP=$(losetup --find --show {SSM_BACKING})
 echo "loop=$LOOP"
-dmsetup create {SSM_MAP} --table "0 {mib * 2048} crypt aes-xts-plain64 {key_hex} 0 $LOOP 0"
+dmsetup create {SSM_MAP} --table "0 {mib * 2048} crypt capi:xts-aes-al-ssm-plain64 {key_hex} 0 $LOOP 0"
 """
 
 
