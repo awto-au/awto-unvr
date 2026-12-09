@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -40,7 +41,32 @@ class log:  # noqa: N801 - printf-style shim over the repo logger
 
 REPO = HERE.parent
 BOX_IF = "enp0s2"
-HOST_IF = "enp8s0"  # dev host 10G NIC; MAC checked against the box's in `ip neigh`
+
+
+def _host_if() -> str:
+    """Dev-host 10G NIC: env HOST_IF, else the first physical NIC at 10000 Mb/s with an IPv4 (names change across host reboots)."""
+    if os.environ.get("HOST_IF"):
+        return os.environ["HOST_IF"]
+    for net in sorted(Path("/sys/class/net").iterdir()):
+        if not (net / "device").exists():  # bridges/veth report a speed too
+            continue
+        try:
+            if int((net / "speed").read_text()) != 10000:
+                continue
+        except (OSError, ValueError):
+            continue
+        r = subprocess.run(
+            ["ip", "-4", "-o", "addr", "show", net.name],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if "inet " in r.stdout:
+            return net.name
+    raise SystemExit("no 10G host NIC with an IPv4 (set HOST_IF)")
+
+
+HOST_IF = _host_if()  # MAC checked against the box's in `ip neigh`
 IPERF_PORT = 5231
 SATA_SSD = "S21BNXAG501763W"
 HDDS = ("VGG8B0LG", "VGG8ASZG")
