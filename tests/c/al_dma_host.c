@@ -655,16 +655,17 @@ static int t_len_limits(void)
 	return fails;
 }
 
-/* #169: DMA_PQ stays withdrawn unless enable_pq=1 */
+/* #169: DMA_PQ advertised by default, enable_pq=0 withdraws it */
 static int t_pq_cap_gate(void)
 {
 	env_init();
-	CHECK(!dma_has_cap(DMA_PQ, D->dma_dev.cap_mask), "DMA_PQ not advertised by default");
+	CHECK(dma_has_cap(DMA_PQ, D->dma_dev.cap_mask), "DMA_PQ advertised by default");
 	CHECK(dma_has_cap(DMA_MEMCPY, D->dma_dev.cap_mask) &&
 	      dma_has_cap(DMA_XOR, D->dma_dev.cap_mask), "memcpy and xor advertised");
-	enable_pq = true;
+	enable_pq = false;
 	env_init();
-	CHECK(dma_has_cap(DMA_PQ, D->dma_dev.cap_mask), "enable_pq=1 advertises DMA_PQ");
+	CHECK(!dma_has_cap(DMA_PQ, D->dma_dev.cap_mask), "enable_pq=0 withdraws DMA_PQ");
+	enable_pq = true;
 	return fails;
 }
 
