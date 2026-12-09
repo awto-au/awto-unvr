@@ -68,9 +68,6 @@ def _host_if() -> str:
 
 HOST_IF = _host_if()  # MAC checked against the box's in `ip neigh`
 IPERF_PORT = 5231
-SATA_SSD = "S21BNXAG501763W"
-HDDS = ("VGG8B0LG", "VGG8ASZG")
-USB_SSDS = ("S3YBNB0M621787E", "S5GENJ0NB03022H", "S5GENJ0NB02962Z")
 RAMP_S = 5  # fio QD32 + TCP slow start reach steady state in ~3 s; 5 s = 1.6x
 SSH_S = 40  # ssh call: 1.25x of a 30 s worst case (perf report)
 
@@ -370,13 +367,19 @@ def diff(a: dict, b: dict) -> dict:
 
 
 # ---- loads ----
-def resolve_disks() -> dict[str, str]:
-    out = box("lsblk -dno NAME,SERIAL")
-    m = {}
+def resolve_disks() -> dict[str, list[str]]:
+    """Load class -> block devices by transport/rotation (serials change when disks do)."""
+    out = box("lsblk -dno NAME,TRAN,ROTA,TYPE")
+    m: dict[str, list[str]] = {"sata": [], "hdd": [], "usb": []}
     for ln in out.splitlines():
         f = ln.split()
-        if len(f) == 2:
-            m[f[1]] = f[0]
+        if len(f) != 4 or f[3] != "disk":
+            continue
+        name, tran, rota = f[0], f[1], f[2]
+        if tran == "sata":
+            m["hdd" if rota == "1" else "sata"].append(name)
+        elif tran == "usb":
+            m["usb"].append(name)
     return m
 
 
@@ -437,11 +440,9 @@ def run_once(
                 )
                 iperf[ld] = procs[-1]
             else:
-                devs = {
-                    "sata": [disks[SATA_SSD]],
-                    "hdd": [disks[s] for s in HDDS],
-                    "usb": [disks[s] for s in USB_SSDS],
-                }[ld]
+                devs = disks[ld]
+                if not devs:
+                    raise SystemExit(f"no {ld} disk attached for load '{ld}'")
                 t = threading.Thread(
                     target=lambda c=fio_cmd(devs, total): box(c, total + 30)
                 )
