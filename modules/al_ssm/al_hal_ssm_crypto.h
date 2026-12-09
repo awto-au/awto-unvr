@@ -607,6 +607,7 @@ struct al_crypto_transaction {
 	struct al_block dst;    /**< Out data - scatter gather */
 	uint32_t tx_descs_count;/* number of tx descriptors created for this */
 				/* transaction, this field set by the hal */
+	uint32_t rx_descs_count;/* rx descriptors created, set by the hal */
 
 	/* SA */
 	uint32_t sa_indx;	/**< SA index in the cached SAD to use */
@@ -854,6 +855,18 @@ void al_crypto_hw_sa_init(struct al_crypto_sa *sa,
  */
 __must_check int al_crypto_dma_prepare(struct al_ssm_dma *dma, uint32_t qid,
 			  struct al_crypto_transaction *xaction);
+
+/**
+ * al_crypto_dma_prepare() without ringing the rx doorbell. The caller batches:
+ * it sums xaction->rx_descs_count / tx_descs_count and rings once with
+ * al_crypto_dma_doorbell().
+ */
+__must_check int al_crypto_dma_prepare_nodb(struct al_ssm_dma *dma, uint32_t qid,
+			  struct al_crypto_transaction *xaction);
+
+/** Ring rx then tx doorbell for descriptors prepared with _nodb. */
+__must_check int al_crypto_dma_doorbell(struct al_ssm_dma *dma, uint32_t qid,
+			  uint32_t rx_descs, uint32_t tx_descs);
 
 /**
  * Start asynchronous execution of crypto/auth or CRC/Checksum transaction

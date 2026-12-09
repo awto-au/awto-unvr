@@ -363,6 +363,32 @@ def test_locked_section_only_writes_descriptors():
     assert "memset" not in sub and "xaction.src" not in sub
 
 
+def test_doorbell_is_batched_and_never_left_unrung():
+    sub = _code(_func_body("al_ssm_hw_submit_locked"))
+    # descriptors are written without the doorbell; rung when idle or batch full
+    assert "al_crypto_dma_prepare_nodb(" in sub and "al_crypto_dma_prepare(" not in sub
+    assert re.search(r"!chan->pending_count \|\| chan->db_reqs >= AL_SSM_DB_BATCH", sub)
+    # a deferred request implies the timer that rings it
+    deferred = sub[sub.index("else") :]
+    assert "al_ssm_arm_poll_locked(dev)" in deferred[: deferred.index("atomic64_add")]
+    # the only other ring is the timer, before it reaps
+    tim = _code(_func_body("al_ssm_poll_timer"))
+    assert _pos(tim, "al_ssm_db_flush_locked") < _pos(tim, "al_ssm_service_locked")
+    assert _code(SRC).count("al_crypto_dma_doorbell(") == 1
+    flush = _code(_func_body("al_ssm_db_flush_locked"))
+    assert _pos(flush, "al_crypto_dma_doorbell") < _pos(flush, "chan->db_reqs = ")
+
+
+def test_hal_doorbell_rings_rx_before_tx():
+    hal = (REPO / "modules" / "al_ssm" / "al_hal_ssm_crypto.c").read_text()
+    body = hal[hal.index("int al_crypto_dma_doorbell(") :]
+    body = body[: body.index("\n}\n")]
+    assert body.index("al_udma_desc_action_add(rx_udma_q") < body.index("al_ssm_dma_action")
+    # the legacy entry point still rings rx itself
+    legacy = hal[hal.index("int al_crypto_dma_prepare(") :]
+    assert "AL_TRUE" in legacy[: legacy.index("}")]
+
+
 def test_tfm_holds_a_device_reference():
     assert "al_ssm_dev_get()" in _func_body("al_ssm_init_tfm")
     assert "al_ssm_dev_put(ctx->dev)" in _func_body("al_ssm_exit_tfm")

@@ -86,6 +86,7 @@ static void al_ssm_dev_put(struct al_ssm_dev *dev)
 }
 
 static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer);
+static void al_ssm_arm_poll_locked(struct al_ssm_dev *dev);
 
 /* ── DMA mapping (no allocation in the request path) ──────────────────── */
 
@@ -310,11 +311,27 @@ static void al_ssm_finish_locked(struct al_ssm_reqctx *rctx, int status,
 		list_add_tail(&rctx->list, done);
 }
 
+/* Ring rx then tx for everything written since the last ring. Caller holds chan->lock. */
+static void al_ssm_db_flush_locked(struct al_ssm_dev *dev)
+{
+	struct al_ssm_chan *chan = &dev->channel;
+
+	if (!chan->db_reqs)
+		return;
+	if (al_crypto_dma_doorbell(&dev->ssm_dma, 0, chan->db_rx, chan->db_tx)) {
+		atomic64_inc(&dev->stat_errors);
+		al_ssm_fault(dev, AL_SSM_FAULT_SUBMIT);
+	}
+	atomic64_inc(&dev->stat_doorbells);
+	chan->db_reqs = chan->db_rx = chan->db_tx = 0;
+}
+
 /**
  * al_ssm_hw_submit_locked - put one prepared request on the hardware ring
  *
  * Returns 0 (now on chan->pending), -ENOSPC (ring or in-flight cap full),
- * or a hard error. Caller holds chan->lock.
+ * or a hard error. Caller holds chan->lock. The doorbell is rung at once when
+ * the engine is idle or the batch is full; otherwise the poll timer rings it.
  */
 static int al_ssm_hw_submit_locked(struct al_ssm_dev *dev,
 				   struct al_ssm_reqctx *rctx)
@@ -327,16 +344,16 @@ static int al_ssm_hw_submit_locked(struct al_ssm_dev *dev,
 		return -ENOSPC;
 
 	t0 = ktime_get_ns();
-	rc = al_crypto_dma_prepare(&dev->ssm_dma, 0, &rctx->xaction);
+	rc = al_crypto_dma_prepare_nodb(&dev->ssm_dma, 0, &rctx->xaction);
 	if (rc)
 		return -ENOSPC;
-
-	rc = al_crypto_dma_action(&dev->ssm_dma, 0, rctx->xaction.tx_descs_count);
-	if (rc) {
-		atomic64_inc(&dev->stat_errors);
-		al_ssm_fault(dev, AL_SSM_FAULT_SUBMIT);
-		return rc;
-	}
+	chan->db_reqs++;
+	chan->db_rx += rctx->xaction.rx_descs_count;
+	chan->db_tx += rctx->xaction.tx_descs_count;
+	if (!chan->pending_count || chan->db_reqs >= AL_SSM_DB_BATCH)
+		al_ssm_db_flush_locked(dev);
+	else
+		al_ssm_arm_poll_locked(dev);
 	atomic64_add(ktime_get_ns() - t0, &dev->stat_submit_ns);
 	atomic64_inc(&dev->stat_submitted);
 
@@ -612,15 +629,17 @@ static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer)
 	atomic64_inc(&dev->stat_poll_cycles);
 
 	spin_lock_irqsave(&chan->lock, flags);
-	chan->poll_armed = false;
+	/* poll_armed stays set while this runs: arming from inside must not
+	 * hrtimer_start() the timer that is about to be forwarded. */
+	al_ssm_db_flush_locked(dev);
 	completed = al_ssm_service_locked(dev, &done);
 	pending = chan->pending_count;
 	backlog = crypto_queue_len(&chan->backlog);
 	again = !chan->stopping && pending + backlog > 0;
-	if (again) {
-		chan->poll_armed = true;
+	if (again)
 		hrtimer_forward_now(timer, ns_to_ktime((u64)poll_us * NSEC_PER_USEC));
-	}
+	else
+		chan->poll_armed = false;
 	spin_unlock_irqrestore(&chan->lock, flags);
 
 	al_ssm_run_done(&done);
@@ -1142,6 +1161,7 @@ static void al_ssm_fail_outstanding(struct al_ssm_dev *dev)
 		al_ssm_finish_locked(rctx, -ESHUTDOWN, &done);
 	}
 	chan->pending_count = 0;
+	chan->db_reqs = chan->db_rx = chan->db_tx = 0;
 	atomic_set(&dev->total_pending, 0);
 
 	while (crypto_queue_len(&chan->backlog)) {

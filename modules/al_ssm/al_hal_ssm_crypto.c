@@ -1140,8 +1140,9 @@ void al_crypto_hw_sa_init(struct al_crypto_sa *sa,
 
 /******************************************************************************
  *****************************************************************************/
-int al_crypto_dma_prepare(struct al_ssm_dma *dma, uint32_t qid,
-			   struct al_crypto_transaction *xaction)
+static int al_crypto_dma_prepare_ex(struct al_ssm_dma *dma, uint32_t qid,
+				    struct al_crypto_transaction *xaction,
+				    al_bool ring_rx)
 {
 	uint32_t rx_descs;
 	uint32_t tx_descs;
@@ -1208,8 +1209,9 @@ int al_crypto_dma_prepare(struct al_ssm_dma *dma, uint32_t qid,
 
 	/* prepare rx descs */
 	al_crypto_set_rx_descs(rx_udma_q, xaction, rx_descs);
-	/* add rx descriptors */
-	al_udma_desc_action_add(rx_udma_q, rx_descs ? rx_descs : 1);
+	xaction->rx_descs_count = rx_descs ? rx_descs : 1;
+	if (ring_rx)
+		al_udma_desc_action_add(rx_udma_q, xaction->rx_descs_count);
 
 	/* prepare tx descriptors */
 	al_crypto_set_tx_descs(tx_udma_q, xaction, tx_descs);
@@ -1218,6 +1220,31 @@ int al_crypto_dma_prepare(struct al_ssm_dma *dma, uint32_t qid,
 	xaction->tx_descs_count = tx_descs;
 
 	return 0;
+}
+
+int al_crypto_dma_prepare(struct al_ssm_dma *dma, uint32_t qid,
+			   struct al_crypto_transaction *xaction)
+{
+	return al_crypto_dma_prepare_ex(dma, qid, xaction, AL_TRUE);
+}
+
+int al_crypto_dma_prepare_nodb(struct al_ssm_dma *dma, uint32_t qid,
+			       struct al_crypto_transaction *xaction)
+{
+	return al_crypto_dma_prepare_ex(dma, qid, xaction, AL_FALSE);
+}
+
+int al_crypto_dma_doorbell(struct al_ssm_dma *dma, uint32_t qid,
+			   uint32_t rx_descs, uint32_t tx_descs)
+{
+	struct al_udma_q *rx_udma_q;
+	int rc;
+
+	/* rx first: the engine must find its output descriptors before it runs */
+	rc = al_udma_q_handle_get(&dma->m2m_udma.rx_udma, qid, &rx_udma_q);
+	al_assert(!rc);
+	al_udma_desc_action_add(rx_udma_q, rx_descs);
+	return al_ssm_dma_action(dma, qid, tx_descs);
 }
 
 /******************************************************************************

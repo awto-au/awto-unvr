@@ -49,6 +49,13 @@
 #define AL_SSM_MAX_IN_FLIGHT	64
 
 /*
+ * Requests whose descriptors are written before one doorbell write. A doorbell
+ * is also rung when the engine is idle and by the poll timer (poll_us), so an
+ * unrung request waits at most one timer period.
+ */
+#define AL_SSM_DB_BATCH		8
+
+/*
  * Stall bound for the devlink health reporter: in-flight work with no
  * completion for this long. Matches al_dma's own 50ms bound; the largest
  * op we accept (256KB) is orders below it. Diagnostic only - nothing is
@@ -117,6 +124,8 @@ struct al_ssm_chan {
 	int pending_count;
 	struct crypto_queue backlog;	/* waiting for ring space; MAY_BACKLOG contract */
 	bool stopping;		/* chan->lock: remove started, refuse new work (#301) */
+	unsigned int db_reqs;	/* chan->lock: requests written, doorbell not yet rung */
+	unsigned int db_rx, db_tx;	/* chan->lock: their descriptor counts */
 	bool poll_armed;	/* chan->lock: poll_timer is queued or its callback will re-queue */
 };
 
@@ -157,6 +166,7 @@ struct al_ssm_dev {
 	atomic64_t stat_poll_cycles;
 	atomic64_t stat_fallback;	/* requests served by software */
 	atomic64_t stat_inline_done;	/* finished inside the submitter's spin window */
+	atomic64_t stat_doorbells;	/* doorbell pairs rung; submitted/doorbells = batch */
 	atomic64_t stat_async;		/* returned -EINPROGRESS, completed by a reaper */
 	atomic64_t stat_submit_ns;	/* time inside al_ssm_hw_submit_locked (#412) */
 	atomic64_t stat_spin_ns;	/* time submitters spent spinning on their request */
