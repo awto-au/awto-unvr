@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import _bootsel as bs  # noqa: E402
+
 import _box  # noqa: E402
 from _repo import make_log  # noqa: E402
 
