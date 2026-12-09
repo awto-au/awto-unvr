@@ -48,6 +48,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 | UDMA stop flushes RX before waiting for idle | `differs` (gen A HAL waits without stopping RX, `al_hal_eth_main.c:539-565`) | #343: teardown no longer fails with -110 |
 | Hardware stats (~62 EC/UDMA counters) collected | `differs` (`al_udma_stats_get()` is an empty stub in the vendor tree) | #212/#235 |
 | SFP via phylink/sfp.c, module EEPROM read | `differs` (vendor LM hardcodes optic) | #127, #128, #133 |
+| U-Boot board params: dac / dac-length / force-1000base-x from the SFP EEPROM | `differs` (stock declares a DAC from DT, SR optic fitted) | #237, #407 |
 
 ## USB
 | Change | Stock | Evidence / effect |

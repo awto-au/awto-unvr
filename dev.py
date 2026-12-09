@@ -125,6 +125,13 @@ STEPS: dict[str, tuple[str, list[str], bool]] = {
         [sys.executable, "scripts/dt-drift-check.py"],
         True,
     ),
+    # U-Boot's SFP decode is the vendored awto-sfp-core (sfp_core.[ch]); the
+    # copy is never edited here (#237). Works without the checkout.
+    "sfp-core-drift": (
+        "vendored awto-sfp-core matches its manifest and source (#237)",
+        [sys.executable, "scripts/sync_sfp_core.py", "check"],
+        True,
+    ),
     # Board-support series from our 7.x tree must still apply to TrueNAS's 6.18 pin;
     # index-only, no checkout. A full 6.18 build is `build-truenas` (#338).
     "truenas-series": (
@@ -170,13 +177,22 @@ GATE = [
     "hal-drift",
     "hal-quirks",
     "dt-drift",
+    "sfp-core-drift",
     "truenas-series",
     "truenas-modules",
     "truenas-stubs",
     "box-container",
     "versions",
 ]
-CI = ["fmt-check", "lint", "test", "hal-drift", "hal-quirks", "dt-drift"]
+CI = [
+    "fmt-check",
+    "lint",
+    "test",
+    "hal-drift",
+    "hal-quirks",
+    "dt-drift",
+    "sfp-core-drift",
+]
 
 # --------------------------------------------------------------------------
 # Logging - Tier A (dev tooling): local time, stderr + ./tmp/logs/dev.log,

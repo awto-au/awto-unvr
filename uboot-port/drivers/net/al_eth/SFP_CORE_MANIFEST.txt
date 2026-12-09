@@ -1,0 +1,4 @@
+source awto-au/awto-sfp-core a25ecb45ea489e1df7acccaaa97953b6e3cbfc35
+sha256 358e10c5d35393287981b87fd6b80c8a459ae725b6477b1c57ff3ff7307899ae sfp_core.c
+sha256 cea5c843e63e3be6f7264c9fbfbd69f1d58b6f50381a6ebee88d22732b31dcb5 sfp_ddm.c
+sha256 918c4452bde8f7ccb1aec35aa9cf17d3f5a86df96ec35d68da6d86d068bdeee1 sfp_core.h

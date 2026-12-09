@@ -42,11 +42,9 @@ UBOOT_DTS = REPO / "uboot-port/arch/dts/awto-alpine-v2-unvr-uboot.dts"
 FACTS: dict[str, tuple[str, str]] = {
     "10G serdes group": ("serdes-grp", "serdes-grp"),
     "10G serdes lane": ("serdes-lane", "serdes-lane"),
-    "10G dac length": ("dac-length", "dac-length"),
     "10G auto-neg": ("auto-neg", "auto-neg"),
     "10G link-training": ("link-training", "link-training"),
     "10G fec": ("fec", "fec"),
-    "10G force-1000base-x": ("force-1000base-x", "force-1000base-x"),
     "1G phy address": ("phy-addr", "phy-addr"),
     "1G auto-neg mode": ("auto-neg-mode", "auto-neg-mode"),
     # Linux self-seeds mdio_freq from this (al_eth_boardparams.c); U-Boot

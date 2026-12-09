@@ -9,32 +9,31 @@
 
 #include <linux/types.h>
 
-enum alu_eth_sfp_media {
-	ALU_SFP_NONE,		/* EEPROM unreadable: absent module or bus fault */
-	ALU_SFP_UNKNOWN,	/* read ok, no code we recognise */
-	ALU_SFP_10G_SR,
-	ALU_SFP_10G_LR,
-	ALU_SFP_10G_LRM,
-	ALU_SFP_10G_ER,
-	ALU_SFP_DAC_PASSIVE,	/* SFF-8431 passive copper */
-	ALU_SFP_DAC_ACTIVE,	/* SFF-8431 active copper */
-	ALU_SFP_1000BASE_X,	/* 1G-only optic/copper: cannot link at 10G */
+/* A0h bytes 0-95: ID, compliance, vendor/PN, power class (all the core needs). */
+#define ALU_SFP_A0_LEN		96
+
+/* What the module says about the board-params fields the DT used to force. */
+struct alu_eth_sfp_cfg {
+	const char	*media;		/* sfp_core media name, or "unrecognised" */
+	bool		dac;
+	u8		dac_len;	/* 1-15 m; 3 when unknown / not a DAC */
+	bool		force_1000x;	/* cannot run 10GBASE-R, can run 1000BASE-X/SGMII */
 };
 
 struct alu_eth_sfp_info {
-	enum alu_eth_sfp_media	media;
-	char			vendor[17];	/* bytes 20-35, trimmed */
-	char			part[17];	/* bytes 40-55, trimmed */
+	struct alu_eth_sfp_cfg	cfg;
+	char			vendor[17];
+	char			part[17];
 };
 
-/* Pure decode of the base-ID bytes 0-11; no I/O. */
-enum alu_eth_sfp_media alu_eth_sfp_decode(const u8 *id);
-const char *alu_eth_sfp_media_name(enum alu_eth_sfp_media m);
-bool alu_eth_sfp_is_dac(enum alu_eth_sfp_media m);
+/* Pure: derive from the A0h image (repaired in place by the vendored core). */
+void alu_eth_sfp_derive(u8 *buf, size_t len, struct alu_eth_sfp_cfg *cfg);
+/* No module / unreadable EEPROM: not a DAC, no forced 1000BASE-X, len 3. */
+void alu_eth_sfp_cfg_fallback(struct alu_eth_sfp_cfg *cfg);
 
 /* Reads the module over the DT-referenced SFP bus (never the RTC's).
- * Returns 0 and fills *info; on failure info->media = ALU_SFP_NONE and
- * returns the error. */
+ * Returns 0 and fills *info; on failure info->cfg is the fallback and the
+ * error is returned. */
 int alu_eth_sfp_probe(struct alu_eth_sfp_info *info);
 
 /* A2h byte 110 before/after, soft TX_DISABLE cleared if set (#345).

@@ -167,21 +167,22 @@ built the word.
 Stock reads them from its own `board-cfg` DT. We have that DT carved out:
 `tmp/uboot-dtbs/dtb00-*.dts`, node `/soc/board-cfg/ethernet/port1` and `port2`
 (see `docs/mtd.md`). Our own Linux DTS carries the same facts on
-`eth1`/`eth2` — `serdes-grp`, `serdes-lane`, `phy-addr`, `dac-length`,
-`auto-neg`, `link-training`, `fec`, `force-1000base-x`.
+`eth1`/`eth2` — `serdes-grp`, `serdes-lane`, `phy-addr`,
+`auto-neg`, `link-training`, `fec`.
 
 **Prefer our DTS over hardcoded constants**, so the board description has one
 home.
 
-### Known-wrong values we must reproduce anyway, for now
+### dac / dac-length / force-1000base-x: derived, not declared (#237)
 
-The stock board-cfg describes the SFP+ port as **direct-attach copper**:
-`dac = "enabled"`, `dac-length = <3>`, `force-1000base-x = "enabled"` — with a
-10GBASE-SR **fibre optic** fitted (#200).
-
-Reproduce stock's values as-is initially. Matching behaviour and correcting the
-description are two changes; doing them together makes a regression
-un-attributable.
+- Stock's board-cfg declares port2 as DAC (`dac`, `dac-length = 3`, `force-1000base-x`) with an SR optic fitted (#200). Neither of our DTs carries them.
+- U-Boot reads the module's SFF-8472 EEPROM when it seeds port2 (`alu_eth_sfp_derive`, `alu_eth_boardparams.c`):
+  - DAC = connector byte 2 `0x21` or cable-tech byte 8 bits 2/3; `dac_len` = byte 18, clamped 1-15
+  - `force_1000_base_x` = 1000BASE-X-only module
+  - optic: dac off, len 3 (stock default)
+  - EEPROM unreadable / no module: same defaults, logged, scratchpad kept as is
+- A module swap between boots rewrites the scratchpad (validated like media/serdes fields).
+- No DT override exists. Linux ignores these fields on the 10G port (mac_mode 10GbE_Serial); it picks DA vs optic tables from the module connector via sfp-bus.
 
 ---
 

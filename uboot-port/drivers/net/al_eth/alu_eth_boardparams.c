@@ -30,6 +30,7 @@
 #include <al_hal_eth_mac_regs.h>
 
 #include "alu_eth.h"
+#include "alu_eth_sfp.h"
 
 #define ALU_ETH_BP_DT_PORT_FMT	"/soc/board-cfg/ethernet/port%d"
 
@@ -91,19 +92,15 @@ static ofnode bp_port_node(int port)
 static void bp_parse_10g_serial(ofnode port_node, struct al_eth_board_params *p)
 {
 	ofnode n = ofnode_find_subnode(port_node, "10g-serial");
-	u32 v;
 
 	if (!ofnode_valid(n))
 		return;
 
-	p->dac = bp_prop_is(n, "dac", "enabled");
-	/* Stock defaults an absent/out-of-range dac-length to 3. */
-	p->dac_len = (!ofnode_read_u32(n, "dac-length", &v) && v > 0 && v < 16) ? v : 3;
+	/* dac / dac-length / force-1000base-x come from the module (#237). */
 	p->autoneg_enable = bp_prop_is(n, "auto-neg", "enabled");
 	p->kr_lt_enable = bp_prop_is(n, "link-training", "enabled");
 	p->kr_fec_enable = bp_prop_is(n, "fec", "enabled");
 	p->auto_fec_enable = bp_prop_is(n, "auto-fec", "enabled");
-	p->force_1000_base_x = bp_prop_is(n, "force-1000base-x", "enabled");
 }
 
 static void bp_parse_ext_phy(ofnode port_node, struct al_eth_board_params *p)
@@ -198,9 +195,36 @@ static enum al_eth_ref_clk_freq bp_ref_clk_freq(void)
 	}
 }
 
+/* dac / dac_len / force_1000_base_x from the module's SFF-8472 EEPROM; no DT
+ * override (#237). Unreadable -> fallback values, logged, and *not* "derived"
+ * so a kept scratchpad is not invalidated by a transient read failure. */
+static bool bp_derive_from_module(int port, struct al_eth_board_params *p)
+{
+	struct alu_eth_sfp_info sfp;
+	int rc = -ENODEV;
+
+	if (IS_ENABLED(CONFIG_AL_ETH_10G))
+		rc = alu_eth_sfp_probe(&sfp);
+	if (rc) {
+		p->dac = sfp.cfg.dac;
+		p->dac_len = sfp.cfg.dac_len;
+		p->force_1000_base_x = sfp.cfg.force_1000x;
+		printf("alu_eth: port %d SFP EEPROM unreadable (%d): media params default (no DAC, len %u)\n",
+		       port, rc, p->dac_len);
+		return false;
+	}
+	p->dac = sfp.cfg.dac;
+	p->dac_len = sfp.cfg.dac_len;
+	p->force_1000_base_x = sfp.cfg.force_1000x;
+	printf("alu_eth: port %d media from module: %s -> dac %s len %u, force_1000base-x %s\n",
+	       port, sfp.cfg.media, yn(p->dac), p->dac_len,
+	       yn(p->force_1000_base_x));
+	return true;
+}
+
 /* Build one port's params from board-cfg. Returns 0 if the port is described
  * and enabled, -ENOENT / -EINVAL otherwise (nothing is written then). */
-static int bp_from_dt(int port, struct al_eth_board_params *p)
+static int bp_from_dt(int port, struct al_eth_board_params *p, bool *derived)
 {
 	ofnode node = bp_port_node(port);
 	const char *mode;
@@ -208,6 +232,7 @@ static int bp_from_dt(int port, struct al_eth_board_params *p)
 	u32 v;
 
 	memset(p, 0, sizeof(*p));
+	*derived = false;
 	p->ref_clk_freq = bp_ref_clk_freq();
 
 	if (!ofnode_valid(node)) {
@@ -251,6 +276,9 @@ static int bp_from_dt(int port, struct al_eth_board_params *p)
 		p->i2c_adapter_id = v;
 
 	p->dont_override_serdes = bp_prop_is(node, "freeze-serdes-params", "enable");
+
+	if (port == ALU_ETH_PORT_10G && p->sfp_plus_module_exist)
+		*derived = bp_derive_from_module(port, p);
 
 	return 0;
 }
@@ -317,7 +345,7 @@ static int bp_store(int port, void __iomem *mac,
  * params (#221). Returns 0 if usable as-is; else prints each failing field
  * (found vs expected) and returns -EINVAL. -ENOENT = reg1 reads 0 (absent). */
 static int bp_validate(int port, const struct al_eth_board_params *cur,
-		       const struct al_eth_board_params *want)
+		       const struct al_eth_board_params *want, bool derived)
 {
 	int bad = 0;
 
@@ -346,6 +374,15 @@ static int bp_validate(int port, const struct al_eth_board_params *cur,
 		BP_CHK(cur->serdes_lane != want->serdes_lane,
 		       "serdes_lane %u, DT says %u", cur->serdes_lane,
 		       want->serdes_lane);
+	}
+	if (derived) {
+		BP_CHK(cur->dac != want->dac, "dac %s, module says %s",
+		       yn(cur->dac), yn(want->dac));
+		BP_CHK(want->dac && cur->dac_len != want->dac_len,
+		       "dac_len %u, module says %u", cur->dac_len, want->dac_len);
+		BP_CHK(cur->force_1000_base_x != want->force_1000_base_x,
+		       "force_1000_base_x %s, module says %s",
+		       yn(cur->force_1000_base_x), yn(want->force_1000_base_x));
 	}
 #undef BP_CHK
 	return bad ? -EINVAL : 0;
@@ -395,13 +432,14 @@ static int bp_write_dt(int port, void __iomem *mac_regs,
 static int bp_seed(int port, void __iomem *mac_regs, bool force)
 {
 	struct al_eth_board_params p, cur;
+	bool derived;
 	u32 before[3];
 	int rc;
 
 	if (!mac_regs)
 		return -ENODEV;
 
-	rc = bp_from_dt(port, &p);
+	rc = bp_from_dt(port, &p, &derived);
 	if (rc)
 		return rc;
 
@@ -427,7 +465,7 @@ static int bp_seed(int port, void __iomem *mac_regs, bool force)
 		return bp_write_dt(port, mac_regs, &p);
 	}
 
-	if (bp_validate(port, &cur, &p)) {
+	if (bp_validate(port, &cur, &p, derived)) {
 		printf("alu_eth: port %d board params invalid (above): rewriting from DT\n",
 		       port);
 		return bp_write_dt(port, mac_regs, &p);

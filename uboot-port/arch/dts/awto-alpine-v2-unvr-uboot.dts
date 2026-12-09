@@ -210,9 +210,9 @@
 		 * available" and there is no ethernet at all. Written per port by
 		 * al_eth_bp_seed() (drivers/net/al_eth/al_eth_boardparams.c).
 		 *
-		 * Reproduced as stock has it, including the DAC/optic contradiction
-		 * on port2 (dac + force-1000base-x on a port with an SR optic) —
-		 * matching behaviour first, see #200. Stock's leds/ subnode is not
+		 * Stock's declared dac/dac-length/force-1000base-x on port2 are
+		 * not carried (it declared a DAC on an SR optic); U-Boot derives
+		 * them from the module EEPROM, #237. Stock's leds/ subnode is not
 		 * carried: board-params reg 3 holds only gpio_spd_10g/25g, and this
 		 * board defines neither (it has leds/sfp_1g only), so reg 3 is 0
 		 * either way.
@@ -240,13 +240,12 @@
 					/* EEPROM bus by phandle (#108); mux ch1, not the RTC's ch0 */
 					sfp-i2c-bus = <&sfp_i2c>;
 
+					/* dac, dac-length, force-1000base-x: derived from the
+					 * SFP EEPROM at seed time (#237), not declared. */
 					10g-serial {
-						dac = "enabled";
-						dac-length = <0x03>;
 						auto-neg = "disabled";
 						link-training = "disabled";
 						fec = "disabled";
-						force-1000base-x = "enabled";
 					};
 
 					retimer {

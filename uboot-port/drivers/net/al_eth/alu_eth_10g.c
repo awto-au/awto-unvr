@@ -65,8 +65,8 @@ static int alu_eth_10g_wait_link(struct udevice *dev)
 	return -ETIMEDOUT;
 }
 
-/* Detection is advisory: the lane stays fixed 10GBASE-R whatever is read
- * (#108); a failed read or odd module only logs. */
+/* The lane stays fixed 10GBASE-R whatever is read (#108); media/DAC length go
+ * into the board params via alu_eth_bp_seed (#237). A failed read only logs. */
 static void alu_eth_10g_sfp_check(struct udevice *dev)
 {
 	struct alu_eth_sfp_info sfp;
@@ -78,7 +78,7 @@ static void alu_eth_10g_sfp_check(struct udevice *dev)
 		return;
 	}
 	dev_info(dev, "SFP module: %s %s -> %s\n", sfp.vendor, sfp.part,
-		 alu_eth_sfp_media_name(sfp.media));
+		 sfp.cfg.media);
 	{
 		struct alu_eth_sfp_tx tx;
 
@@ -91,10 +91,12 @@ static void alu_eth_10g_sfp_check(struct udevice *dev)
 		else
 			dev_warn(dev, "SFP A2 page unreadable - cannot check TX_DISABLE\n");
 	}
-	if (sfp.media == ALU_SFP_1000BASE_X)
+	if (sfp.cfg.force_1000x)
 		dev_warn(dev, "1G-only module cannot link at 10G\n");
-	else if (sfp.media == ALU_SFP_UNKNOWN)
+	else if (!strcmp(sfp.cfg.media, "unrecognised"))
 		dev_warn(dev, "unrecognised module, assuming 10GBASE-R\n");
+	else if (sfp.cfg.dac)
+		dev_info(dev, "DAC %u m (SFF-8472 byte 18)\n", sfp.cfg.dac_len);
 }
 
 /* ---- eth_ops ----------------------------------------------------------- */
