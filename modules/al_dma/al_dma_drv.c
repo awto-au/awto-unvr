@@ -192,21 +192,19 @@ static enum dma_status al_dma_tx_status(struct dma_chan *c,
 	return dma_cookie_status(c, cookie, txstate);
 }
 
+/* Marks the slot rung-able; issue_pending() only rings a prefix of submitted
+ * slots, so a prepped op whose dependency is pending holds back later ones. */
 static dma_cookie_t al_dma_tx_submit(struct dma_async_tx_descriptor *txd)
 {
 	struct al_dma_chan *ch = to_al_dma_chan(txd->chan);
-	dma_cookie_t cookie;
+	struct al_dma_sw_desc *desc = container_of(txd, struct al_dma_sw_desc, txd);
 	unsigned long flags;
 
-	/* prep_*() returned with ->lock held; assign the cookie in that same
-	 * critical section so cookie order matches ring order, then release
-	 * it (#286). plx_dma.c:300 annotates this as __releases(ring_lock). */
-	lockdep_assert_held(&ch->lock);
-	cookie = dma_cookie_assign(txd);
-	flags = ch->prep_flags;
+	spin_lock_irqsave(&ch->lock, flags);
+	desc->submitted = true;
 	spin_unlock_irqrestore(&ch->lock, flags);
 
-	return cookie;
+	return txd->cookie;
 }
 
 static void al_dma_issue_pending(struct dma_chan *c)
@@ -221,6 +219,8 @@ static void al_dma_issue_pending(struct dma_chan *c)
 
 	while (ch->tail != ch->head) {
 		desc = &ch->sw_ring[ch->tail];
+		if (!desc->submitted)
+			break;
 		if (desc->tx_descs_count > 0) {
 			int rc = al_raid_dma_action(&dev->hal_dma, ch->idx,
 						     desc->tx_descs_count);
@@ -733,8 +733,12 @@ al_dma_prep_dma_memcpy(struct dma_chan *c, dma_addr_t dest,
 	sw_desc->txd.tx_submit = al_dma_tx_submit;
 	sw_desc->txd.flags = flags;
 
-	/* Lock stays HELD - tx_submit() releases it (#286). */
-	ch->prep_flags = irqflags;
+	/* Cookie and ring slot are both taken under this lock, so cookie order
+	 * is ring order (#286). The lock is NOT held on return: async_tx runs
+	 * arbitrary code (waits, other channels) between prep and submit. */
+	dma_cookie_assign(&sw_desc->txd);
+	sw_desc->submitted = false;
+	spin_unlock_irqrestore(&ch->lock, irqflags);
 
 	return &sw_desc->txd;
 }
@@ -818,8 +822,12 @@ al_dma_prep_dma_xor(struct dma_chan *c, dma_addr_t dest,
 	sw_desc->txd.tx_submit = al_dma_tx_submit;
 	sw_desc->txd.flags = flags;
 
-	/* Lock stays HELD - tx_submit() releases it (#286). */
-	ch->prep_flags = irqflags;
+	/* Cookie and ring slot are both taken under this lock, so cookie order
+	 * is ring order (#286). The lock is NOT held on return: async_tx runs
+	 * arbitrary code (waits, other channels) between prep and submit. */
+	dma_cookie_assign(&sw_desc->txd);
+	sw_desc->submitted = false;
+	spin_unlock_irqrestore(&ch->lock, irqflags);
 
 	return &sw_desc->txd;
 }
@@ -924,8 +932,12 @@ al_dma_prep_dma_pq(struct dma_chan *c, dma_addr_t *dst,
 	sw_desc->txd.tx_submit = al_dma_tx_submit;
 	sw_desc->txd.flags = flags;
 
-	/* Lock stays HELD - tx_submit() releases it (#286). */
-	ch->prep_flags = irqflags;
+	/* Cookie and ring slot are both taken under this lock, so cookie order
+	 * is ring order (#286). The lock is NOT held on return: async_tx runs
+	 * arbitrary code (waits, other channels) between prep and submit. */
+	dma_cookie_assign(&sw_desc->txd);
+	sw_desc->submitted = false;
+	spin_unlock_irqrestore(&ch->lock, irqflags);
 
 	return &sw_desc->txd;
 }

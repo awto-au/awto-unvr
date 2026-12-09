@@ -50,6 +50,7 @@ struct al_dma_sw_desc {
 	struct list_head		node;
 	int				tx_descs_count;
 	bool				is_memset;
+	bool				submitted;	/* tx_submit() ran; may be rung */
 	size_t				len;	/* residue reported if the op fails */
 };
 
@@ -60,14 +61,8 @@ struct al_dma_chan {
 	int				idx;
 
 	spinlock_t			lock;
-	/* prep_*() returns with ->lock HELD and tx_submit() releases it, so
-	 * the ring slot and the cookie are assigned in one critical section.
-	 * Splitting them let a second thread take the next slot and the
-	 * earlier cookie, so completed_cookie moved backwards (#286). This
-	 * field carries the irq flags across that handoff. Same contract as
-	 * plx_dma.c's ring_lock (__acquires in prep, __releases in submit)
-	 * and the vendor's al_dma_tx_submit_sw_cond_unlock(). */
-	unsigned long			prep_flags;
+	/* prep_*() takes the ring slot and the cookie in one critical section
+	 * (#286) and drops the lock before returning. */
 	/* Under ->lock; prep returns NULL while any is set. recovering: HW
 	 * queues are being reset. need_reset: issue_pending could not ring
 	 * the doorbell, the tasklet resets (#288). dead: a queue reset

@@ -526,48 +526,44 @@ static int t_cookie_order_stress(void)
 	return fails;
 }
 
-/* A slot prepped and then dropped without tx_submit() carries cookie 0.
- * Completing it must not set completed_cookie to 0 (mainline BUG_ONs). */
-static int t_cookie_zero_skipped(void)
+static void finish(struct dma_async_tx_descriptor *tx) { (void)tx->tx_submit(tx); }
+
+/* A prepped op that is not submitted yet (async_tx chains it behind a
+ * dependency on another channel) must not run, nor let later ops past it;
+ * the lock is not held meanwhile (a hard lockup on md RAID5 otherwise). */
+static int t_unsubmitted_holds_back(void)
 {
-	struct client c1 = { 0 }, c2 = { 0 };
-	struct dma_async_tx_descriptor *tx;
+	struct client c2 = { 0 };
+	struct dma_async_tx_descriptor *txa;
 	struct al_dma_chan *ch;
-	dma_cookie_t ck1, ck2;
-	int unmaps;
+	dma_cookie_t ckb;
 
 	env_init();
 	alloc_chan(0);
 	ch = chan(0);
-	ck1 = submit_copy(0, &c1, 4096, false);
-	D->dma_dev.device_issue_pending(&ch->chan);
-	run_tasklet(0, 4);
-	CHECK(c1.cb == 1 && ch->chan.completed_cookie == ck1, "first op completed");
-	unmaps = k_unmap_calls;
 
-	tx = D->dma_dev.device_prep_dma_memcpy(&ch->chan, 0x1000, 0x2000, 4096, 0);
-	CHECK(tx != NULL, "prep ok");
-	/* the client drops the descriptor: release the lock as tx_submit would,
-	 * but assign no cookie */
-	spin_unlock_irqrestore(&ch->lock, ch->prep_flags);
-	CHECK(tx->cookie == 0, "dropped slot has cookie 0");
-	D->dma_dev.device_issue_pending(&ch->chan);
-	run_tasklet(0, 4);
-	CHECK(ch->chan.completed_cookie == ck1, "completed_cookie did not move to 0");
-	CHECK(status_of(0, ck1) == DMA_COMPLETE, "cookie 1 still reads COMPLETE");
-	CHECK(k_unmap_calls == unmaps, "no unmap for a slot nobody submitted");
-	CHECK(ch->completed == ch->tail, "slot was consumed");
+	txa = D->dma_dev.device_prep_dma_memcpy(&ch->chan, 0x1000, 0x2000, 4096, 0);
+	CHECK(txa != NULL, "prep ok");
+	CHECK(!k_spin_held(&ch->lock), "lock released after prep");
+	CHECK(txa->cookie >= DMA_MIN_COOKIE, "cookie assigned in prep");
 
-	ck2 = submit_copy(0, &c2, 4096, false);
+	ckb = submit_copy(0, &c2, 4096, false);
+	CHECK(ckb == txa->cookie + 1, "cookie order is ring order");
 	D->dma_dev.device_issue_pending(&ch->chan);
 	run_tasklet(0, 4);
-	CHECK(ck2 == ck1 + 1 && c2.cb == 1, "next real op completes");
-	CHECK(ch->chan.completed_cookie == ck2, "completed_cookie == next cookie");
+	CHECK(c2.cb == 0 && status_of(0, ckb) == DMA_IN_PROGRESS,
+	      "later op is held back behind the unsubmitted one");
+
+	finish(txa);
+	D->dma_dev.device_issue_pending(&ch->chan);
+	run_tasklet(0, 4);
+	CHECK(c2.cb == 1 && ch->chan.completed_cookie == ckb, "both complete once submitted");
+	CHECK(ch->completed == ch->tail, "ring drained");
 	return fails;
 }
 
-/* Tx owned by the test: submit it so the lock taken by prep is released. */
-static void finish(struct dma_async_tx_descriptor *tx) { (void)tx->tx_submit(tx); }
+/* Tx owned by the test: submit it so the ring can ring it. */
+
 
 /* #290/#169: a prep the engine cannot encode returns NULL, takes no ring slot,
  * leaves ->lock released and is no fault; the limits are inclusive. */
@@ -576,7 +572,7 @@ static int prep_rejected(struct dma_async_tx_descriptor *tx, int head0)
 	int ok = tx == NULL && chan(0)->head == head0 && !k_spin_held(&chan(0)->lock);
 
 	if (tx)
-		finish(tx);	/* an accepted prep holds the lock until submit */
+		finish(tx);
 	return ok;
 }
 
@@ -994,7 +990,7 @@ struct test { const char *name; int (*fn)(void); };
 static const struct test tests[] = {
 	{ "smoke", t_smoke },
 	{ "cookie_order_stress", t_cookie_order_stress },
-	{ "cookie_zero_skipped", t_cookie_zero_skipped },
+	{ "unsubmitted_holds_back", t_unsubmitted_holds_back },
 	{ "len_limits", t_len_limits },
 	{ "pq_cap_gate", t_pq_cap_gate },
 	{ "slot_held_through_callback", t_slot_held_through_callback },
