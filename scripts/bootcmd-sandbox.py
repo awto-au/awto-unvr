@@ -240,7 +240,7 @@ def main() -> int:
         return 1
     fed = "== booting from host 0:2 =="
     bootm_fed = f"BOOTM bootargs={BOOTARGS} args 0x02000000 - 0x04078000"
-    bootm_alt = f"BOOTM bootargs={ALT_ARGS} args 0x02000000 0x20000000:406 0x0f000000"
+    bootm_alt = f"BOOTM bootargs={ALT_ARGS} args 0x02000000 0x20000000:406 0x1a000000"
     cases = [
         (
             "exact-nodisk-bootonce",
@@ -334,6 +334,15 @@ def main() -> int:
             {"bootonce": "usb"},
             "",
             ["USBSTART", "== booting usb from host 0:2 ==", bootm_alt],
+            ["HIJACK", "Unknown command", "syntax error"],
+            {"bootonce": None, "bootargs": BOOTARGS},
+        ),
+        (
+            "bootonce-unifi-usb",
+            hosted,
+            {"bootonce": "unifi"},
+            "",
+            ["USBSTART", "== boot profile unifi on host ==", "unifi did not boot", fed],
             ["HIJACK", "Unknown command", "syntax error"],
             {"bootonce": None, "bootargs": BOOTARGS},
         ),

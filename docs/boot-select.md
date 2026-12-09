@@ -34,7 +34,9 @@ awto-uboot picks a **boot profile** from its saved env; Linux sets it over SSH. 
 
 ## UniFi stick: what decides "stick in => unifi" (#383)
 
-- Nothing in U-Boot looks at the stick for profile `unifi`. `bootcmd` (defconfig line 43) runs `usb start` only when `bootsel = usb`; `unifi` loads from the SSD (`scsi`, `/boot/awto/unifi/`).
+- Nothing in U-Boot looks at the stick for profile `unifi`. Until 2026-12-09 `bootcmd` ran `usb start` only when `bootsel = usb`; `unifi` loaded from `scsi` (the SATA SSD, `/boot/awto/unifi/`).
+- Hazard since the SATA SSD was wiped (2026-12-02): any non-`usb` profile (`unifi`, `rc5`, ...) looks on `scsi`, finds nothing, then `/boot/uImage` on scsi also fails -> parked at `awto-nas#`, no console. Fixed for `unifi` only: bootcmd now also does `usb start` + `usb <d>:2` for `bootsel = unifi` (sandbox case `bootonce-unifi-usb`). The profile must be staged on the USB SSD p2 (`boot-next stage unifi` from the running USB-SSD Fedora does that).
+- Not applied to the box until `./dev.py boot-next sync-bootcmd` (saved env overrides the compiled one, #229).
 - Cause of every unifi boot: `boot-next ... unifi` set `bootonce=unifi` (`tmp/logs/boot-next.log`: 2026-11-24T11:25:47 and 2026-11-27T12:51:46, each followed by "reboot issued").
 - The stick only supplies the root: `uEnv.txt` has `root=PARTUUID=<stick p2> rootwait`. Stick out + unifi profile = kernel waits for the root forever (looks dead, no fallback in U-Boot).
 - Consumed once: `bootonce` is cleared + `saveenv`'d before `bootm`. The next power-cycle boots `bootdefault` (Fedora), stick in or out. So "stick out = Fedora" was the power-cycle, not the stick.
