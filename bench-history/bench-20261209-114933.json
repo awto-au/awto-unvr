@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-12-09T11:49:33+11:00",
+  "commit": "f5b01e3-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "md raid5 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +96032"
+    },
+    {
+      "name": "md raid6 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +134944"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": true
+}

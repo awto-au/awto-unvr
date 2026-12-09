@@ -1,0 +1,55 @@
+{
+  "timestamp": "2026-12-09T12:32:06+11:00",
+  "commit": "5f451c1-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 75875 iops, pq0 20000 tests 0 fail 71894 iops, xor0 20000 tests 0 fail 73309 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 148 fail 20 iops, pq0 300 tests 280 fail 10 iops, xor0 300 tests 266 fail 11 iops"
+    },
+    {
+      "name": "dma reload",
+      "ok": true,
+      "detail": "rmmod+modprobe ok"
+    },
+    {
+      "name": "dma pq-8k",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 74735 iops, pq0 20000 tests 0 fail 72703 iops, xor0 20000 tests 0 fail 74219 iops"
+    },
+    {
+      "name": "dma pq-16k",
+      "ok": true,
+      "detail": "copy0 300 tests 0 fail 76123 iops, pq0 300 tests 155 fail 19 iops, xor0 300 tests 0 fail 53220 iops"
+    },
+    {
+      "name": "ssm dm-crypt 4x16 MiB",
+      "ok": true,
+      "detail": "submitted 265196, completed 265196, errors 0"
+    },
+    {
+      "name": "md raid5 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +96032"
+    },
+    {
+      "name": "md raid6 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +134944"
+    }
+  ],
+  "metrics": {
+    "dma dma0chan0 copy iops": 75875.41,
+    "dma dma0chan0 xor iops": 73309.21,
+    "dma dma0chan0 pq iops": 71894.34
+  },
+  "info": {},
+  "all_ok": true
+}

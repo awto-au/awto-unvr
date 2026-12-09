@@ -1,0 +1,18 @@
+{
+  "timestamp": "2026-12-09T11:28:03+11:00",
+  "commit": "931ee4a-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "631.9 MB/s (32.0MB in 0.05s)"
+    }
+  ],
+  "metrics": {
+    "crypto xts(aes) [xts-aes-ce]": 631.9040079360193
+  },
+  "info": {},
+  "all_ok": true
+}

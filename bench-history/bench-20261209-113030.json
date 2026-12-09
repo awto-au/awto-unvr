@@ -1,0 +1,16 @@
+{
+  "timestamp": "2026-12-09T11:30:30+11:00",
+  "commit": "931ee4a-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "ssm unbind under load",
+      "ok": true,
+      "detail": "survived; check dmesg for KASAN/DMA-API (#301)"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": true
+}

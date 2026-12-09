@@ -1,0 +1,39 @@
+{
+  "timestamp": "2026-12-09T11:15:09+11:00",
+  "commit": "3514e92-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 78808 iops, xor0 20000 tests 0 fail 74323 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 140 fail 21 iops, xor0 300 tests 267 fail 11 iops"
+    },
+    {
+      "name": "dma reload",
+      "ok": true,
+      "detail": "rmmod+modprobe ok"
+    },
+    {
+      "name": "dma after-reload",
+      "ok": false,
+      "detail": "rc=124: ssh call timed out after 25s - if this was the crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry (rc 124 = engine presumed wedged: reboot)"
+    },
+    {
+      "name": "dma stop",
+      "ok": false,
+      "detail": "dmatest would not stop (rc=124: he crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry): engine presumed wedged, reboot"
+    }
+  ],
+  "metrics": {
+    "dma dma0chan0 copy iops": 78808.41,
+    "dma dma0chan0 xor iops": 74323.46
+  },
+  "info": {},
+  "all_ok": false
+}

@@ -1,0 +1,39 @@
+{
+  "timestamp": "2026-12-09T11:19:29+11:00",
+  "commit": "3514e92-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 76346 iops, xor0 20000 tests 0 fail 69526 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 158 fail 18 iops, xor0 300 tests 253 fail 12 iops"
+    },
+    {
+      "name": "dma reload",
+      "ok": true,
+      "detail": "rmmod+modprobe ok"
+    },
+    {
+      "name": "dma pq-8k",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 76152 iops, pq0 20000 tests 0 fail 73428 iops, xor0 20000 tests 0 fail 74006 iops"
+    },
+    {
+      "name": "dma pq-16k",
+      "ok": true,
+      "detail": "copy0 300 tests 0 fail 75396 iops, pq0 300 tests 149 fail 19 iops, xor0 300 tests 0 fail 59821 iops"
+    }
+  ],
+  "metrics": {
+    "dma dma0chan0 copy iops": 76346.36,
+    "dma dma0chan0 xor iops": 69526.03
+  },
+  "info": {},
+  "all_ok": true
+}

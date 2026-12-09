@@ -1,0 +1,36 @@
+{
+  "timestamp": "2026-12-09T12:02:43+11:00",
+  "commit": "e266846-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "dma copy+xor",
+      "ok": false,
+      "detail": "rc=124: ssh call timed out after 25s - if this was the crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry (rc 124 = engine presumed wedged: reboot)"
+    },
+    {
+      "name": "dma stop",
+      "ok": false,
+      "detail": "dmatest would not stop (rc=124: he crypto benchmark, the remote process may still be stuck (kernel D-state) and need a reboot to clear, not just a retry): engine presumed wedged, reboot"
+    },
+    {
+      "name": "ssm dm-crypt 4x16 MiB",
+      "ok": false,
+      "detail": "engine saw no ops: dm-crypt used another driver"
+    },
+    {
+      "name": "md raid5 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +36"
+    },
+    {
+      "name": "md raid6 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +40"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": false
+}

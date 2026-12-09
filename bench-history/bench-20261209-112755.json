@@ -1,0 +1,16 @@
+{
+  "timestamp": "2026-12-09T11:27:55+11:00",
+  "commit": "931ee4a-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "ssm dm-crypt 4x16 MiB",
+      "ok": true,
+      "detail": "submitted 266244, completed 266244, errors 0"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": true
+}

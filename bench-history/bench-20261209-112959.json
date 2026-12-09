@@ -1,0 +1,72 @@
+{
+  "timestamp": "2026-12-09T11:29:59+11:00",
+  "commit": "931ee4a-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "crypt default seq-write-1M",
+      "ok": true,
+      "detail": "430.1 MB/s 410 iops clat 19359 us cpu 95%"
+    },
+    {
+      "name": "crypt default seq-read-1M",
+      "ok": true,
+      "detail": "447.9 MB/s 427 iops clat 18138 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-write-1M",
+      "ok": true,
+      "detail": "430.8 MB/s 411 iops clat 19320 us cpu 95%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-read-1M",
+      "ok": true,
+      "detail": "447.2 MB/s 427 iops clat 18154 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-write-1M",
+      "ok": true,
+      "detail": "559.3 MB/s 533 iops clat 14849 us cpu 41%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-read-1M",
+      "ok": true,
+      "detail": "1261.7 MB/s 1203 iops clat 5825 us cpu 82%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-write-1M",
+      "ok": true,
+      "detail": "176.9 MB/s 169 iops clat 47268 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-read-1M",
+      "ok": true,
+      "detail": "161.4 MB/s 154 iops clat 51387 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-lib seq-write-1M",
+      "ok": true,
+      "detail": "342.4 MB/s 327 iops clat 24345 us cpu 96%"
+    },
+    {
+      "name": "crypt xts-aes-lib seq-read-1M",
+      "ok": true,
+      "detail": "392.2 MB/s 374 iops clat 20779 us cpu 97%"
+    }
+  ],
+  "metrics": {
+    "crypt default seq-write-1M": 430.085724,
+    "crypt default seq-read-1M": 447.86423,
+    "crypt xts-aes-al-ssm seq-write-1M": 430.824095,
+    "crypt xts-aes-al-ssm seq-read-1M": 447.236089,
+    "crypt xts-aes-ce seq-write-1M": 559.268461,
+    "crypt xts-aes-ce seq-read-1M": 1261.708874,
+    "crypt xts-aes-neon seq-write-1M": 176.9198,
+    "crypt xts-aes-neon seq-read-1M": 161.351497,
+    "crypt xts-aes-lib seq-write-1M": 342.441303,
+    "crypt xts-aes-lib seq-read-1M": 392.15633
+  },
+  "info": {},
+  "all_ok": true
+}

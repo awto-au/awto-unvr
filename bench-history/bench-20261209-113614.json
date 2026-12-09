@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-12-09T11:36:14+11:00",
+  "commit": "931ee4a-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "md raid5 loop/tmpfs (not a disk test)",
+      "ok": false,
+      "detail": "degraded readback differs; md check mismatch_cnt=800"
+    },
+    {
+      "name": "md raid6 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +83168"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": false
+}
