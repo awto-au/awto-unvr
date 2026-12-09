@@ -50,6 +50,36 @@ static struct al_serdes_adv_tx_params optic_tx_params = {
 	.slew_rate		= 0,
 };
 
+/* Optional DT override of the table above: board-cfg port2 `serdes-tx-params`
+ * = <amp tdu c-1 c+1 c+2 slew>, same ranges as Linux; bad -> compiled table.
+ * docs/dt-serdes-tx-params.md, #207. */
+static void tx_params_from_dt(void)
+{
+	static bool done;	/* once: `serdes tx` edits must survive a re-init */
+	ofnode n = ofnode_path("/soc/board-cfg/ethernet/port2");
+	u32 v[6];
+
+	if (done)
+		return;
+	done = true;
+	if (!ofnode_valid(n) || !ofnode_has_property(n, "serdes-tx-params"))
+		return;
+	if (ofnode_read_u32_array(n, "serdes-tx-params", v, ARRAY_SIZE(v)) ||
+	    v[0] < 1 || v[0] > 7 || v[1] > 0xff || v[2] > 0xff || v[3] > 0xff ||
+	    v[4] > 0xff || v[5] > 3) {
+		printf("serdes: bad serdes-tx-params in DT, using compiled optic table\n");
+		return;
+	}
+	optic_tx_params.amp = v[0];
+	optic_tx_params.total_driver_units = v[1];
+	optic_tx_params.c_minus_1 = v[2];
+	optic_tx_params.c_plus_1 = v[3];
+	optic_tx_params.c_plus_2 = v[4];
+	optic_tx_params.slew_rate = v[5];
+	printf("serdes: optic TX taps from DT: amp %u tdu 0x%x c-1 %u c+1 %u c+2 %u slew %u\n",
+	       v[0], v[1], v[2], v[3], v[4], v[5]);
+}
+
 static struct al_serdes_adv_rx_params optic_rx_params = {
 	.override		= AL_TRUE,
 	.dcgain			= 0x0,
@@ -193,6 +223,7 @@ int al_serdes_10g_init(void)
 	 * al_eth_serdes_static_tx/rx_params_set() uses. Whether these tap VALUES
 	 * help this board's optic is still open (#207); `eth diag 2` reads back
 	 * what actually landed. */
+	tx_params_from_dt();
 	obj.tx_advanced_params_set(&obj, AL_SFP_LANE, &optic_tx_params);
 	obj.rx_advanced_params_set(&obj, AL_SFP_LANE, &optic_rx_params);
 	printf("serdes: lane %d TX/RX optic EQ applied (HSSP group D)\n",

@@ -33,7 +33,7 @@ serdes-tx-params = <amp tdu c-1 c+1 c+2 slew>;   /* six u32 cells */
 - `/sys/kernel/debug/al_eth_<pci>/serdes_tx`: effective tables, source, mode, sysfs override state.
 
 ## U-Boot
-- Not consumed: `alu_eth_*` takes taps from its own compiled table (`al_serdes_10g.c` `optic_tx_params`, same values). DT-reading there is a follow-up.
+- Read from `/soc/board-cfg/ethernet/port2` in the U-Boot DT (`al_serdes_10g.c` `tx_params_from_dt()`), same ranges as Linux; absent or invalid -> compiled `optic_tx_params`. Seeded equal to the table (no-op); `dt-drift` keeps the two DTs equal.
 
 ## dtschema (#15)
 - No upstream binding exists for al_eth (`annapurna-labs,al-eth`); the property is reported as an unevaluated-property finding in `./dev.py dtbs-check` until a local schema is added.

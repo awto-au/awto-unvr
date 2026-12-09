@@ -42,6 +42,7 @@ UBOOT_DTS = REPO / "uboot-port/arch/dts/awto-alpine-v2-unvr-uboot.dts"
 FACTS: dict[str, tuple[str, str]] = {
     "10G serdes group": ("serdes-grp", "serdes-grp"),
     "10G serdes lane": ("serdes-lane", "serdes-lane"),
+    "10G serdes-tx-params": ("serdes-tx-params", "serdes-tx-params"),
     "10G auto-neg": ("auto-neg", "auto-neg"),
     "10G link-training": ("link-training", "link-training"),
     "10G fec": ("fec", "fec"),

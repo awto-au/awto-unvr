@@ -239,6 +239,8 @@
 					serdes-lane = <0x00>;
 					/* EEPROM bus by phandle (#108); mux ch1, not the RTC's ch0 */
 					sfp-i2c-bus = <&sfp_i2c>;
+					/* amp tdu c-1 c+1 c+2 slew; equals the compiled table (no-op), #207 */
+					serdes-tx-params = <1 0x13 0 5 0 0>;
 
 					/* dac, dac-length, force-1000base-x: derived from the
 					 * SFP EEPROM at seed time (#237), not declared. */
