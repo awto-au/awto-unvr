@@ -1,0 +1,95 @@
+{
+  "timestamp": "2026-12-09T13:40:30+11:00",
+  "commit": "83d434e-dirty",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-fa60bb8-dirty+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-fa60bb8-dirty+, al_eth_1g vermagic=7.4.0-rc6-perf-fa60bb8-dirty+ running=7.4.0-rc6-perf-fa60bb8-dirty+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "1 line(s): [   36.385743] al_eth_1g 0000:00:01.0 enp0s1: Link is Down"
+    },
+    {
+      "name": "eth 1G host->box",
+      "ok": true,
+      "detail": "944 Mbits/sec"
+    },
+    {
+      "name": "eth 1G box->host",
+      "ok": true,
+      "detail": "939 Mbits/sec"
+    },
+    {
+      "name": "eth 1G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 1G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "8.28 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "7.05 Gbits/sec"
+    },
+    {
+      "name": "eth 10G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 10G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "eth 1G host->box": 944.0,
+    "eth 1G box->host": 939.0,
+    "eth 10G host->box": 8280.0,
+    "eth 10G box->host": 7050.0
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-fa60bb8-dirty+"
+  },
+  "all_ok": false
+}
