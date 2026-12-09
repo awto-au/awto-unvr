@@ -32,6 +32,17 @@ awto-uboot picks a **boot profile** from its saved env; Linux sets it over SSH. 
   - Every write: CRC check of the old env, raw backup to `tmp/bootsel/env-<stamp>.bin`, erase, write, read-back compare.
   - A torn write = bad CRC = U-Boot's compiled defaults = Fedora.
 
+## UniFi stick: what decides "stick in => unifi" (#383)
+
+- Nothing in U-Boot looks at the stick for profile `unifi`. `bootcmd` (defconfig line 43) runs `usb start` only when `bootsel = usb`; `unifi` loads from the SSD (`scsi`, `/boot/awto/unifi/`).
+- Cause of every unifi boot: `boot-next ... unifi` set `bootonce=unifi` (`tmp/logs/boot-next.log`: 2026-11-24T11:25:47 and 2026-11-27T12:51:46, each followed by "reboot issued").
+- The stick only supplies the root: `uEnv.txt` has `root=PARTUUID=<stick p2> rootwait`. Stick out + unifi profile = kernel waits for the root forever (looks dead, no fallback in U-Boot).
+- Consumed once: `bootonce` is cleared + `saveenv`'d before `bootm`. The next power-cycle boots `bootdefault` (Fedora), stick in or out. So "stick out = Fedora" was the power-cycle, not the stick.
+- The 2026-11-27 ~12:35 power-cycle with the stick in booted Fedora because `bootonce` had been consumed on 11-24; 12:52 unifi = the 12:51 `bootonce=unifi`.
+- Not reproduced: the "again after the power cycle" unifi boot. Log shows the 2026-11-28T13:27 boot as `profile=fedora, bootonce=-`. If it recurs: `./dev.py boot-next status` before the power-cycle and console-peek the `== boot profile` line.
+- Side effect: `saveenv` in the `bootonce` branch also stores `bootsel` (env backup 2026-11-27 has `bootsel=unifi`). Harmless: the first statement of `bootcmd` recomputes it from `bootdefault` every boot (a Fedora boot with `bootsel=unifi` saved was observed on 11-27 ~12:35).
+- Design note (not changed): with `bootdefault=usb`, the loop `for d in 0 1 2 3` takes the first USB device whose p2 has `/boot/awto/usb/` (all 4 files). A stick carrying that directory would silently win over the USB SSD. The UniFi stick must not have `/boot/awto/usb`.
+
 ## Changing bootcmd
 
 - Edit `CONFIG_BOOTCOMMAND` in `uboot-port/configs/alpine_v2_unvr_defconfig`.

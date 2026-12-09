@@ -46,6 +46,7 @@ All under `/proc/ubnthal/`. File list is exact (strings + `proc_*_fops`); line f
 
 - Vendor reads the NOR MTD partition labelled `EEPROM` via `ubnt_mtd_partition_read("EEPROM", buf, 0x10000, &pos)`, then 8 bytes at `pos=0xe040`, and indexes `base+0x1150`. Our DT already has that partition (`dts/alpine-v2-ubnt-unvr-ea16.dts`, `partition@1f0000`, label `EEPROM`).
 - Offsets used by the shim (docs/nand-1.3.35.md map, 2026 hardware read): MAC `0x00` (6), board id `0x0c` (BE16, `0xea16`), `0x0e` (BE16, `0x0777`, treated as vendorid), `0x10` (BE32, `0x000b101d`, treated as bomrev). TODO: endianness, that `0x0e` is vendorid, and every other field (serial/qrid/regdmn/mfg) unverified.
+- EEPROM partition unreadable (not created / not yet registered): `system.info` and `board` still print. `boardid` = module param `sysid` (default `ea16`), `shortname` from the board table (unknown id -> default board, never empty), MAC and `serialno` zero. Not cached: the next read retries the EEPROM. Host test: `tests/test_ubnt_shim.py`.
 - `serialno` = base MAC (vendor prints 6 hex bytes; assumed the MAC). TODO.
 - `ethN.macaddr`: shim = base MAC + N for N<2 (`enp0s1`/`enp0s2` are `...a8:11`/`...a8:12`, docs/gpio-map.md era notes). TODO vendor derivation.
 - `flashsize`: vendor returns hardcoded `0x2000000`; shim module param default 32 MiB. `ramsize`: vendor rounds `si_meminfo` down to 1 GiB; shim rounds **up** (our totalram excludes reserved) TODO.
@@ -132,3 +133,12 @@ v2 driver `ubnt-hdd-pwrctl-v2.c` + `sysfs-slot.c`, `sysfs-platform.c`, `hdd-dete
 - EEPROM field map beyond MAC/boardid/vendorid/bomrev; `board` vs `system.info` key split.
 - Kernel ABI 4.19 to 7.4 for the userland (cgroup v1/v2 etc.), not looked at.
 - No shim has been loaded on the box (build only).
+
+## Stick prep and the missing MTD partitions (#383)
+
+- 2026-11-27 boot: spi-nor probed, no partition line. DT is not the cause: the profile's `unvr.dtb` has `fixed-partitions` with 8 partitions incl. `EEPROM` (decompiled `tmp/bootsel/unifi-unvr.dtb`; `alpine-v2.dtsi` refactor is dtb-equivalent).
+- Kernel side: `CONFIG_MTD`, `MTD_OF_PARTS` (`ofpart`), `MTD_SPI_NOR`, `SPI_DW_MMIO` are all `=m` in the 7.4 config. `ofpart` is not a module dependency of `spi_nor`; the MTD core finds it only via `request_module("ofpart")` from the kernel at probe.
+- Leading cause: the stick rootfs had no matching `/lib/modules/<ver>` + `depmod` (or a failing usermode `modprobe`), so the parser never loaded. Unproven until `/proc/mtd` is read on the box.
+- Fix in the stick: `sudo python3 scripts/unifi-return-to-fedora.py prep ROOT --modroot <build-out>/modroot` installs modules + `depmod`, `modules-load.d/awto-mtd.conf` (`mtd`, `ofpart`, `spi_nor` in order), the static 10G address (`10-awto-10g.network`, MAC match, registry IP), sshd key + host keys + units, and the return-to-fedora unit. Idempotent.
+- The modules must match the profile kernel (`./dev.py verify-versions`).
+- The shim no longer depends on the partition for `shortname=` (above).
