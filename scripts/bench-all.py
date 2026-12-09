@@ -2935,8 +2935,11 @@ def _bench_dma_phases(host, password, iterations, report, reload, pq, quick) -> 
             timeout=quick,
         )
         report.add("dma reload", rc == 0, out.strip()[-200:] or "rmmod+modprobe ok")
-        ok = rc == 0 and _dma_phase(
-            host, password, report, "after-reload", iterations, 16384
+        # With PQ the channel gets a pq0 thread, and 16 KiB would make it
+        # refuse half its ops (100 ms dmatest sleep each): pq-8k is the
+        # after-reload check there.
+        ok = rc == 0 and (
+            pq or _dma_phase(host, password, report, "after-reload", iterations, 16384)
         )
     if ok and pq:
         ok = _dma_phase(host, password, report, "pq-8k", iterations, 8192)
