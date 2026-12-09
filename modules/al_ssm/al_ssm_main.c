@@ -87,7 +87,7 @@ static void al_ssm_dev_put(struct al_ssm_dev *dev)
 }
 
 static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer);
-static void al_ssm_arm_poll_locked(struct al_ssm_dev *dev);
+static void al_ssm_arm_poll_locked(struct al_ssm_chan *chan);
 
 /* ── DMA mapping (no allocation in the request path) ──────────────────── */
 
@@ -173,6 +173,7 @@ static int al_ssm_prepare(struct al_ssm_reqctx *rctx, struct al_ssm_ctx *ctx,
 	int rc, mapped;
 
 	rctx->dev = dev;
+	rctx->chan = &dev->chan[raw_smp_processor_id() % dev->nq];
 	rctx->req = req;
 	rctx->dir = dir;
 	rctx->enc_type = ctx->enc_type;
@@ -290,23 +291,30 @@ static unsigned int safety_poll_us = 1000;
 module_param(safety_poll_us, uint, 0644);
 MODULE_PARM_DESC(safety_poll_us, "Poll period when the completion interrupt is enabled (us)");
 
+/* One queue per CPU slot: chan->lock is per queue, so submitters on different CPUs do not meet. */
+static unsigned int queues = AL_SSM_MAX_QUEUES;
+module_param(queues, uint, 0444);
+MODULE_PARM_DESC(queues, "UDMA queues used, 1..4 (default 4)");
+
 static bool use_irq;
 module_param(use_irq, bool, 0444);
 MODULE_PARM_DESC(use_irq, "Complete from the queue 0 MSI-X interrupt (default: poll only)");
 
-static u64 al_ssm_poll_ns(const struct al_ssm_dev *dev)
+static u64 al_ssm_poll_ns(const struct al_ssm_chan *chan)
 {
-	return (u64)(dev->irq ? safety_poll_us : poll_us) * NSEC_PER_USEC;
+	return (u64)(chan->irq ? safety_poll_us : poll_us) * NSEC_PER_USEC;
 }
 
 /* One hardware completion consumed: counters + stall clock. Caller holds
  * chan->lock. */
-static void al_ssm_account_completion(struct al_ssm_dev *dev, uint32_t comp_status)
+static void al_ssm_account_completion(struct al_ssm_chan *chan, uint32_t comp_status)
 {
+	struct al_ssm_dev *dev = chan->dev;
+
 	atomic64_inc(&dev->stat_completed);
 	dev->last_completion = jiffies;
-	dev->stall_clock = jiffies;
-	dev->stall_reported = false;
+	chan->stall_clock = jiffies;
+	chan->stall_reported = false;
 	if (comp_status) {
 		atomic64_inc(&dev->stat_errors);
 		al_ssm_fault(dev, AL_SSM_FAULT_COMPLETION);
@@ -327,13 +335,13 @@ static void al_ssm_finish_locked(struct al_ssm_reqctx *rctx, int status,
 }
 
 /* Ring rx then tx for everything written since the last ring. Caller holds chan->lock. */
-static void al_ssm_db_flush_locked(struct al_ssm_dev *dev)
+static void al_ssm_db_flush_locked(struct al_ssm_chan *chan)
 {
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_dev *dev = chan->dev;
 
 	if (!chan->db_reqs)
 		return;
-	if (al_crypto_dma_doorbell(&dev->ssm_dma, 0, chan->db_rx, chan->db_tx)) {
+	if (al_crypto_dma_doorbell(&dev->ssm_dma, chan->qid, chan->db_rx, chan->db_tx)) {
 		atomic64_inc(&dev->stat_errors);
 		al_ssm_fault(dev, AL_SSM_FAULT_SUBMIT);
 	}
@@ -348,10 +356,10 @@ static void al_ssm_db_flush_locked(struct al_ssm_dev *dev)
  * or a hard error. Caller holds chan->lock. The doorbell is rung at once when
  * the engine is idle or the batch is full; otherwise the poll timer rings it.
  */
-static int al_ssm_hw_submit_locked(struct al_ssm_dev *dev,
+static int al_ssm_hw_submit_locked(struct al_ssm_chan *chan,
 				   struct al_ssm_reqctx *rctx)
 {
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_dev *dev = chan->dev;
 	u64 t0;
 	int rc;
 
@@ -359,22 +367,22 @@ static int al_ssm_hw_submit_locked(struct al_ssm_dev *dev,
 		return -ENOSPC;
 
 	t0 = ktime_get_ns();
-	rc = al_crypto_dma_prepare_nodb(&dev->ssm_dma, 0, &rctx->xaction);
+	rc = al_crypto_dma_prepare_nodb(&dev->ssm_dma, chan->qid, &rctx->xaction);
 	if (rc)
 		return -ENOSPC;
 	chan->db_reqs++;
 	chan->db_rx += rctx->xaction.rx_descs_count;
 	chan->db_tx += rctx->xaction.tx_descs_count;
 	if (!chan->pending_count || chan->db_reqs >= AL_SSM_DB_BATCH)
-		al_ssm_db_flush_locked(dev);
+		al_ssm_db_flush_locked(chan);
 	else
-		al_ssm_arm_poll_locked(dev);
+		al_ssm_arm_poll_locked(chan);
 	atomic64_add(ktime_get_ns() - t0, &dev->stat_submit_ns);
 	atomic64_inc(&dev->stat_submitted);
 
 	/* Completions are FIFO: pending order is ring order. */
 	if (!chan->pending_count)
-		dev->stall_clock = jiffies;	/* idle -> busy starts the stall clock */
+		chan->stall_clock = jiffies;	/* idle -> busy starts the stall clock */
 	list_add_tail(&rctx->list, &chan->pending);
 	chan->pending_count++;
 	atomic_inc(&dev->total_pending);
@@ -382,22 +390,22 @@ static int al_ssm_hw_submit_locked(struct al_ssm_dev *dev,
 }
 
 /* Reap every finished completion off the ring. Caller holds chan->lock. */
-static int al_ssm_reap_locked(struct al_ssm_dev *dev, struct list_head *done)
+static int al_ssm_reap_locked(struct al_ssm_chan *chan, struct list_head *done)
 {
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_dev *dev = chan->dev;
 	struct al_ssm_reqctx *rctx;
 	uint32_t comp_status;
 	int reaped = 0;
 
 	while (!list_empty(&chan->pending)) {
-		if (al_crypto_dma_completion(&dev->ssm_dma, 0, &comp_status) <= 0)
+		if (al_crypto_dma_completion(&dev->ssm_dma, chan->qid, &comp_status) <= 0)
 			break;
 		/* FIFO: the first pending entry is the one that completed */
 		rctx = list_first_entry(&chan->pending, struct al_ssm_reqctx, list);
 		list_del(&rctx->list);
 		chan->pending_count--;
 		atomic_dec(&dev->total_pending);
-		al_ssm_account_completion(dev, comp_status);
+		al_ssm_account_completion(chan, comp_status);
 		al_ssm_finish_locked(rctx, comp_status ? -EIO : 0, done);
 		reaped++;
 	}
@@ -429,16 +437,15 @@ static struct al_ssm_reqctx *al_ssm_backlog_pop_locked(struct al_ssm_chan *chan)
 }
 
 /* Move backlogged requests onto the ring while it has room. */
-static void al_ssm_fill_locked(struct al_ssm_dev *dev, struct list_head *done)
+static void al_ssm_fill_locked(struct al_ssm_chan *chan, struct list_head *done)
 {
-	struct al_ssm_chan *chan = &dev->channel;
 	struct al_ssm_reqctx *rctx;
 	int rc;
 
 	while (!chan->stopping && crypto_queue_len(&chan->backlog) &&
 	       chan->pending_count < AL_SSM_MAX_IN_FLIGHT) {
 		rctx = al_ssm_backlog_pop_locked(chan);
-		rc = al_ssm_hw_submit_locked(dev, rctx);
+		rc = al_ssm_hw_submit_locked(chan, rctx);
 		if (rc == -ENOSPC && chan->pending_count) {
 			/* Out of descriptors, not slots: back to the head, wait
 			 * for the next completion. */
@@ -451,11 +458,11 @@ static void al_ssm_fill_locked(struct al_ssm_dev *dev, struct list_head *done)
 }
 
 /* The one place completions are consumed and the backlog is drained. */
-static int al_ssm_service_locked(struct al_ssm_dev *dev, struct list_head *done)
+static int al_ssm_service_locked(struct al_ssm_chan *chan, struct list_head *done)
 {
-	int reaped = al_ssm_reap_locked(dev, done);
+	int reaped = al_ssm_reap_locked(chan, done);
 
-	al_ssm_fill_locked(dev, done);
+	al_ssm_fill_locked(chan, done);
 	return reaped;
 }
 
@@ -516,14 +523,12 @@ static void al_ssm_run_done(struct list_head *done)
 }
 
 /* poll_timer is armed whenever work is outstanding; arming is idempotent. */
-static void al_ssm_arm_poll_locked(struct al_ssm_dev *dev)
+static void al_ssm_arm_poll_locked(struct al_ssm_chan *chan)
 {
-	struct al_ssm_chan *chan = &dev->channel;
-
 	if (chan->poll_armed || chan->stopping)
 		return;
 	chan->poll_armed = true;
-	hrtimer_start(&dev->poll_timer, ns_to_ktime(al_ssm_poll_ns(dev)),
+	hrtimer_start(&chan->poll_timer, ns_to_ktime(al_ssm_poll_ns(chan)),
 		      HRTIMER_MODE_REL_SOFT);
 }
 
@@ -544,14 +549,15 @@ static void al_ssm_arm_poll_locked(struct al_ssm_dev *dev)
 static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 {
 	struct al_ssm_dev *dev = rctx->dev;
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_chan *chan = rctx->chan;
 	LIST_HEAD(done);
 	unsigned long flags;
 	ktime_t deadline;
-	u64 spin_start;
+	u64 spin_start, t0 = ktime_get_ns();
 	int rc;
 
 	spin_lock_irqsave(&chan->lock, flags);
+	atomic64_add(ktime_get_ns() - t0, &dev->stat_lock_wait_ns);
 
 	/* Checked under the lock remove takes to set it: no HW access after. */
 	if (chan->stopping) {
@@ -560,7 +566,7 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	}
 
 	/* Finished requests free their slot first and decide "am I alone". */
-	al_ssm_service_locked(dev, &done);
+	al_ssm_service_locked(chan, &done);
 
 	/*
 	 * The ring-full decision and the backlog insert are ONE critical
@@ -568,14 +574,14 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	 * empty backlog may submit directly.
 	 */
 	rc = crypto_queue_len(&chan->backlog) ? -ENOSPC :
-	     al_ssm_hw_submit_locked(dev, rctx);
+	     al_ssm_hw_submit_locked(chan, rctx);
 	if (rc == -ENOSPC) {
 		rc = crypto_enqueue_request(&chan->backlog, &rctx->req->base);
 		/* Older requests may be waiting while the ring has room again. */
-		al_ssm_fill_locked(dev, &done);
+		al_ssm_fill_locked(chan, &done);
 		/* -EINPROGRESS / -EBUSY: queued, the timer drains it. -ENOSPC: full. */
 		if (rc != -ENOSPC)
-			al_ssm_arm_poll_locked(dev);
+			al_ssm_arm_poll_locked(chan);
 		spin_unlock_irqrestore(&chan->lock, flags);
 		al_ssm_run_done(&done);
 		return rc;
@@ -589,7 +595,7 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	if (chan->pending_count > 1 || !inline_poll_us) {
 		/* Others in flight: their completions are this CPU's to reap later. */
 		atomic64_inc(&dev->stat_async);
-		al_ssm_arm_poll_locked(dev);
+		al_ssm_arm_poll_locked(chan);
 		spin_unlock_irqrestore(&chan->lock, flags);
 		al_ssm_run_done(&done);
 		return -EINPROGRESS;
@@ -604,7 +610,7 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	deadline = ktime_add_us(ktime_get(), inline_poll_us);
 	for (;;) {
 		spin_lock_irqsave(&chan->lock, flags);
-		al_ssm_service_locked(dev, &done);
+		al_ssm_service_locked(chan, &done);
 		if (rctx->finished || chan->stopping ||
 		    !ktime_before(ktime_get(), deadline)) {
 			/* Hand over: from here a reaper completes it by callback. */
@@ -614,7 +620,7 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 			 * outlived the inline window: it would never complete. */
 			if (rc == -EINPROGRESS) {
 				atomic64_inc(&dev->stat_async);
-				al_ssm_arm_poll_locked(dev);
+				al_ssm_arm_poll_locked(chan);
 			} else {
 				atomic64_inc(&dev->stat_inline_done);
 			}
@@ -632,14 +638,13 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 /* ── Completion polling ───────────────────────────────────────────────── */
 
 /* One completion pass: ring what is unrung, reap, refill. Caller holds chan->lock. */
-static int al_ssm_pass_locked(struct al_ssm_dev *dev, struct list_head *done,
+static int al_ssm_pass_locked(struct al_ssm_chan *chan, struct list_head *done,
 			      int *pending, int *backlog)
 {
-	struct al_ssm_chan *chan = &dev->channel;
 	int completed;
 
-	al_ssm_db_flush_locked(dev);
-	completed = al_ssm_service_locked(dev, done);
+	al_ssm_db_flush_locked(chan);
+	completed = al_ssm_service_locked(chan, done);
 	*pending = chan->pending_count;
 	*backlog = crypto_queue_len(&chan->backlog);
 	return completed;
@@ -650,15 +655,17 @@ static int al_ssm_pass_locked(struct al_ssm_dev *dev, struct list_head *done,
  * completion since it became outstanding. Reported once per stall
  * episode; cleared by the next real completion.
  */
-static void al_ssm_stall_check(struct al_ssm_dev *dev, int pending, int backlog)
+static void al_ssm_stall_check(struct al_ssm_chan *chan, int pending, int backlog)
 {
-	if (pending + backlog > 0 && !dev->stall_reported &&
+	struct al_ssm_dev *dev = chan->dev;
+
+	if (pending + backlog > 0 && !chan->stall_reported &&
 	    time_after(jiffies,
-		       dev->stall_clock + msecs_to_jiffies(AL_SSM_STALL_MS))) {
-		dev->stall_reported = true;
+		       chan->stall_clock + msecs_to_jiffies(AL_SSM_STALL_MS))) {
+		chan->stall_reported = true;
 		dev_warn(dev->dev,
-			 "engine stall: %d in flight, %d queued, no completion for %dms\n",
-			 pending, backlog, AL_SSM_STALL_MS);
+			 "engine stall: queue %d: %d in flight, %d queued, no completion for %dms\n",
+			 chan->qid, pending, backlog, AL_SSM_STALL_MS);
 		al_ssm_fault(dev, AL_SSM_FAULT_STALL);
 	}
 }
@@ -666,8 +673,8 @@ static void al_ssm_stall_check(struct al_ssm_dev *dev, int pending, int backlog)
 /* Soft hrtimer: BH context, microsecond period (a delayed work is >= 1 jiffy). */
 static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer)
 {
-	struct al_ssm_dev *dev = container_of(timer, struct al_ssm_dev, poll_timer);
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_chan *chan = container_of(timer, struct al_ssm_chan, poll_timer);
+	struct al_ssm_dev *dev = chan->dev;
 	LIST_HEAD(done);
 	unsigned long flags;
 	int completed, pending, backlog;
@@ -678,57 +685,57 @@ static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer)
 	spin_lock_irqsave(&chan->lock, flags);
 	/* poll_armed stays set while this runs: arming from inside must not
 	 * hrtimer_start() the timer that is about to be forwarded. */
-	completed = al_ssm_pass_locked(dev, &done, &pending, &backlog);
+	completed = al_ssm_pass_locked(chan, &done, &pending, &backlog);
 	again = !chan->stopping && pending + backlog > 0;
 	if (again)
-		hrtimer_forward_now(timer, ns_to_ktime(al_ssm_poll_ns(dev)));
+		hrtimer_forward_now(timer, ns_to_ktime(al_ssm_poll_ns(chan)));
 	else
 		chan->poll_armed = false;
 	spin_unlock_irqrestore(&chan->lock, flags);
 
 	al_ssm_run_done(&done);
-	al_ssm_stall_check(dev, pending, backlog);
+	al_ssm_stall_check(chan, pending, backlog);
 
-	dev_dbg(dev->dev, "poll: completed=%d pending=%d backlog=%d\n",
-		completed, pending, backlog);
+	dev_dbg(dev->dev, "poll q%d: completed=%d pending=%d backlog=%d\n",
+		chan->qid, completed, pending, backlog);
 
 	return again ? HRTIMER_RESTART : HRTIMER_NORESTART;
 }
 
-/* ── Completion interrupt (queue 0: MSI-X entry 3, IOFIC group B bit 0) ── */
+/* ── Completion interrupt (queue q: MSI-X entry 3 + q, IOFIC group B bit q) ── */
 
 static void al_ssm_irq_tasklet(struct tasklet_struct *t)
 {
-	struct al_ssm_dev *dev = from_tasklet(dev, t, irq_tasklet);
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_chan *chan = from_tasklet(chan, t, irq_tasklet);
+	struct al_ssm_dev *dev = chan->dev;
 	LIST_HEAD(done);
 	unsigned long flags;
 	int pending, backlog;
 
 	spin_lock_irqsave(&chan->lock, flags);
-	al_ssm_pass_locked(dev, &done, &pending, &backlog);
+	al_ssm_pass_locked(chan, &done, &pending, &backlog);
 	spin_unlock_irqrestore(&chan->lock, flags);
 
 	al_ssm_run_done(&done);
-	al_ssm_stall_check(dev, pending, backlog);
+	al_ssm_stall_check(chan, pending, backlog);
 	/* Per-queue mode masks the cause when it fires: unmask after the reap. */
 	al_udma_iofic_unmask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
-				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(0));
+				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(chan->qid));
 }
 
 static irqreturn_t al_ssm_irq(int irq, void *data)
 {
-	struct al_ssm_dev *dev = data;
+	struct al_ssm_chan *chan = data;
 
-	atomic64_inc(&dev->stat_irqs);
-	tasklet_schedule(&dev->irq_tasklet);
+	atomic64_inc(&chan->dev->stat_irqs);
+	tasklet_schedule(&chan->irq_tasklet);
 	return IRQ_HANDLED;
 }
 
-/* Failure leaves dev->irq == 0: polling only, nothing else changes. */
+/* Failure leaves chan->irq == 0 on every queue: polling only. */
 static void al_ssm_irq_setup(struct al_ssm_dev *dev)
 {
-	struct msix_entry ent = { .entry = 3 };	/* 3 + queue, as vendor al_dma */
+	struct msix_entry ent[AL_SSM_MAX_QUEUES];
 	struct al_udma_iofic_cfg cfg = {
 		.mode = AL_IOFIC_MODE_MSIX_PER_Q,
 		.m2s_errors_disable = 0x480,
@@ -736,49 +743,68 @@ static void al_ssm_irq_setup(struct al_ssm_dev *dev)
 		.s2m_errors_disable = 0x1E0,
 		.s2m_aborts_disable = 0x1E0,
 	};
-	int rc;
+	int q, rc;
 
 	if (!use_irq)
 		return;
-	rc = pci_enable_msix_exact(dev->pdev, &ent, 1);
+	for (q = 0; q < dev->nq; q++)
+		ent[q].entry = 3 + q;	/* 3 + queue, as vendor al_dma */
+	rc = pci_enable_msix_exact(dev->pdev, ent, dev->nq);
 	if (rc) {
-		dev_warn(dev->dev, "no MSI-X entry 3 (%d): polling only\n", rc);
+		dev_warn(dev->dev, "no MSI-X entries 3..%d (%d): polling only\n",
+			 2 + dev->nq, rc);
 		return;
 	}
-	tasklet_setup(&dev->irq_tasklet, al_ssm_irq_tasklet);
-	rc = request_irq(ent.vector, al_ssm_irq, 0, "al_ssm-q0", dev);
-	if (rc) {
-		dev_warn(dev->dev, "request_irq %d failed (%d): polling only\n",
-			 ent.vector, rc);
-		goto err_msix;
+	for (q = 0; q < dev->nq; q++) {
+		struct al_ssm_chan *chan = &dev->chan[q];
+
+		tasklet_setup(&chan->irq_tasklet, al_ssm_irq_tasklet);
+		rc = request_irq(ent[q].vector, al_ssm_irq, 0, chan->irq_name, chan);
+		if (rc) {
+			dev_warn(dev->dev, "request_irq %d failed (%d): polling only\n",
+				 ent[q].vector, rc);
+			tasklet_kill(&chan->irq_tasklet);
+			goto err;
+		}
+		chan->irq = ent[q].vector;
+		irq_set_affinity_hint(chan->irq, cpumask_of(q % num_online_cpus()));
 	}
 	rc = al_udma_iofic_config_ex(&dev->ssm_dma.m2m_udma.tx_udma, &cfg);
 	if (rc) {
 		dev_warn(dev->dev, "iofic config failed (%d): polling only\n", rc);
-		goto err_irq;
+		goto err;
 	}
-	dev->irq = ent.vector;
 	al_udma_iofic_unmask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
-				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(0));
-	dev_info(dev->dev, "completion interrupt on irq %d\n", dev->irq);
+				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B,
+				 BIT(dev->nq) - 1);
+	dev_info(dev->dev, "completion interrupts on %d queue(s)\n", dev->nq);
 	return;
-err_irq:
-	free_irq(ent.vector, dev);
-	tasklet_kill(&dev->irq_tasklet);
-err_msix:
+err:
+	while (q--) {
+		irq_set_affinity_hint(dev->chan[q].irq, NULL);
+		free_irq(dev->chan[q].irq, &dev->chan[q]);
+		tasklet_kill(&dev->chan[q].irq_tasklet);
+		dev->chan[q].irq = 0;
+	}
 	pci_disable_msix(dev->pdev);
 }
 
 static void al_ssm_irq_teardown(struct al_ssm_dev *dev)
 {
-	if (!dev->irq)
+	int q;
+
+	if (!dev->chan[0].irq)
 		return;
 	al_udma_iofic_mask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
-			       AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(0));
-	free_irq(dev->irq, dev);
-	tasklet_kill(&dev->irq_tasklet);
+			       AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B,
+			       BIT(dev->nq) - 1);
+	for (q = 0; q < dev->nq; q++) {
+		irq_set_affinity_hint(dev->chan[q].irq, NULL);
+		free_irq(dev->chan[q].irq, &dev->chan[q]);
+		tasklet_kill(&dev->chan[q].irq_tasklet);
+		dev->chan[q].irq = 0;
+	}
 	pci_disable_msix(dev->pdev);
-	dev->irq = 0;
 }
 
 /* ── Async crypto entry ───────────────────────────────────────────────── */
@@ -1026,16 +1052,22 @@ static struct skcipher_alg al_ssm_algs[] = {
 
 /* ── Channel init with SEPARATE completion rings ──────────────────────── */
 
-static int al_ssm_init_channel(struct al_ssm_dev *dev)
+static int al_ssm_init_channel(struct al_ssm_dev *dev, int qid)
 {
-	struct al_ssm_chan *chan = &dev->channel;
+	struct al_ssm_chan *chan = &dev->chan[qid];
 	struct al_udma_q_params tx_params, rx_params;
 	int rc;
 
+	chan->dev = dev;
+	chan->qid = qid;
+	snprintf(chan->irq_name, sizeof(chan->irq_name), "al_ssm-q%d", qid);
+	chan->stall_clock = jiffies;
 	spin_lock_init(&chan->lock);
 	INIT_LIST_HEAD(&chan->pending);
 	chan->pending_count = 0;
 	crypto_init_queue(&chan->backlog, AL_SSM_MAX_BACKLOG);
+	hrtimer_setup(&chan->poll_timer, al_ssm_poll_timer, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL_SOFT);
 
 	chan->tx_ring = dma_alloc_coherent(dev->dev, RING_BYTES, &chan->tx_ring_dma, GFP_KERNEL);
 	if (!chan->tx_ring)
@@ -1066,35 +1098,44 @@ static int al_ssm_init_channel(struct al_ssm_dev *dev)
 	rx_params.cdesc_phy_base = chan->rx_cdesc_dma;
 	rx_params.cdesc_size = sizeof(union al_udma_desc);
 
-	rc = al_ssm_dma_q_init(&dev->ssm_dma, 0, &tx_params, &rx_params, AL_CRYPT_AUTH_Q);
+	rc = al_ssm_dma_q_init(&dev->ssm_dma, qid, &tx_params, &rx_params, AL_CRYPT_AUTH_Q);
 	if (rc) {
-		dev_err(dev->dev, "failed to init queue 0: %d\n", rc);
+		dev_err(dev->dev, "failed to init queue %d: %d\n", qid, rc);
 		goto err_free_rx_cdesc;
 	}
 	return 0;
 
 err_free_rx_cdesc:
 	dma_free_coherent(dev->dev, RING_BYTES, chan->rx_cdesc, chan->rx_cdesc_dma);
+	chan->rx_cdesc = NULL;
 err_free_rx:
 	dma_free_coherent(dev->dev, RING_BYTES, chan->rx_ring, chan->rx_ring_dma);
+	chan->rx_ring = NULL;
 err_free_tx_cdesc:
 	dma_free_coherent(dev->dev, RING_BYTES, chan->tx_cdesc, chan->tx_cdesc_dma);
+	chan->tx_cdesc = NULL;
 err_free_tx:
 	dma_free_coherent(dev->dev, RING_BYTES, chan->tx_ring, chan->tx_ring_dma);
+	chan->tx_ring = NULL;
 	return rc ? rc : -ENOMEM;
 }
 
-static void al_ssm_free_channel(struct al_ssm_dev *dev)
+static void al_ssm_free_channels(struct al_ssm_dev *dev)
 {
-	struct al_ssm_chan *chan = &dev->channel;
-	if (chan->rx_cdesc)
-		dma_free_coherent(dev->dev, RING_BYTES, chan->rx_cdesc, chan->rx_cdesc_dma);
-	if (chan->rx_ring)
-		dma_free_coherent(dev->dev, RING_BYTES, chan->rx_ring, chan->rx_ring_dma);
-	if (chan->tx_cdesc)
-		dma_free_coherent(dev->dev, RING_BYTES, chan->tx_cdesc, chan->tx_cdesc_dma);
-	if (chan->tx_ring)
-		dma_free_coherent(dev->dev, RING_BYTES, chan->tx_ring, chan->tx_ring_dma);
+	int q;
+
+	for (q = 0; q < dev->nq; q++) {
+		struct al_ssm_chan *chan = &dev->chan[q];
+
+		if (chan->rx_cdesc)
+			dma_free_coherent(dev->dev, RING_BYTES, chan->rx_cdesc, chan->rx_cdesc_dma);
+		if (chan->rx_ring)
+			dma_free_coherent(dev->dev, RING_BYTES, chan->rx_ring, chan->rx_ring_dma);
+		if (chan->tx_cdesc)
+			dma_free_coherent(dev->dev, RING_BYTES, chan->tx_cdesc, chan->tx_cdesc_dma);
+		if (chan->tx_ring)
+			dma_free_coherent(dev->dev, RING_BYTES, chan->tx_ring, chan->tx_ring_dma);
+	}
 }
 
 /* ── PCI driver ───────────────────────────────────────────────────────── */
@@ -1110,7 +1151,7 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 {
 	struct al_ssm_dev *dev;
 	struct al_ssm_dma_params dma_params;
-	int rc;
+	int rc, q;
 	u8 rev_id;
 
 	pci_read_config_byte(pdev, PCI_REVISION_ID, &rev_id);
@@ -1133,7 +1174,6 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 	dev->dev = &pdev->dev;
 	atomic_set(&dev->total_pending, 0);
 	dev->last_completion = jiffies;
-	dev->stall_clock = jiffies;
 
 	rc = pci_enable_device(pdev);
 	if (rc)
@@ -1168,7 +1208,7 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 	dma_params.rev_id = AL_SSM_REV_ID_REV2;
 	dma_params.udma_regs_base = dev->bar0;
 	dma_params.name = DRV_NAME;
-	dma_params.num_of_queues = 1;
+	dma_params.num_of_queues = clamp_t(unsigned int, queues, 1, AL_SSM_MAX_QUEUES);
 
 	rc = al_ssm_dma_init(&dev->ssm_dma, &dma_params);
 	if (rc)
@@ -1176,9 +1216,17 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 	rc = al_ssm_dma_state_set(&dev->ssm_dma, UDMA_NORMAL);
 	if (rc)
 		goto err_unmap_bar4;
-	rc = al_ssm_init_channel(dev);
-	if (rc)
+	for (q = 0; q < dma_params.num_of_queues; q++) {
+		rc = al_ssm_init_channel(dev, q);
+		if (rc)
+			break;
+		dev->nq = q + 1;
+	}
+	if (!dev->nq)
 		goto err_dma_disable;
+	if (dev->nq < dma_params.num_of_queues)
+		dev_warn(&pdev->dev, "queue %d failed (%d): running on %d queue(s)\n",
+			 dev->nq, rc, dev->nq);
 
 	/*
 	 * Configure the XTS tweak-calculation swap register. Passing NULL here
@@ -1194,9 +1242,6 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 		static const struct al_crypto_xts_cfg xts_cfg_no_swap = { };
 		al_crypto_xts_cfg_set(&dev->ssm_dma, dev->unit_info.crypto_regs_base, &xts_cfg_no_swap);
 	}
-
-	hrtimer_setup(&dev->poll_timer, al_ssm_poll_timer, CLOCK_MONOTONIC,
-		      HRTIMER_MODE_REL_SOFT);
 
 	rc = al_ssm_devlink_init(dev);
 	if (rc)
@@ -1227,7 +1272,7 @@ err_devlink:
 	al_ssm_irq_teardown(dev);
 	al_ssm_devlink_fini(dev);
 err_free_channel:
-	al_ssm_free_channel(dev);
+	al_ssm_free_channels(dev);
 err_dma_disable:
 	if (al_ssm_dma_state_set(&dev->ssm_dma, UDMA_DISABLE))
 		dev_err(&pdev->dev, "failed to disable DMA during probe unwind\n");
@@ -1253,27 +1298,30 @@ err_free:
  */
 static void al_ssm_quiesce(struct al_ssm_dev *dev)
 {
-	struct al_udma_q *tx_q = al_ssm_dma_tx_queue_handle_get(&dev->ssm_dma, 0);
-	struct al_udma_q *rx_q = al_ssm_dma_rx_queue_handle_get(&dev->ssm_dma, 0);
+	int q;
 
-	if (tx_q && al_udma_q_pause(tx_q))
-		dev_err(dev->dev, "tx queue did not pause on remove\n");
-	if (rx_q && al_udma_q_pause(rx_q))
-		dev_err(dev->dev, "rx queue did not pause on remove\n");
+	for (q = 0; q < dev->nq; q++) {
+		struct al_udma_q *tx_q = al_ssm_dma_tx_queue_handle_get(&dev->ssm_dma, q);
+		struct al_udma_q *rx_q = al_ssm_dma_rx_queue_handle_get(&dev->ssm_dma, q);
+
+		if (tx_q && al_udma_q_pause(tx_q))
+			dev_err(dev->dev, "tx queue %d did not pause on remove\n", q);
+		if (rx_q && al_udma_q_pause(rx_q))
+			dev_err(dev->dev, "rx queue %d did not pause on remove\n", q);
+	}
 	pci_clear_master(dev->pdev);
 }
 
 /* Engine is stopped: what it finished is reaped normally, the rest and the
  * whole backlog fail with -ESHUTDOWN. Callbacks run with no lock held. */
-static void al_ssm_fail_outstanding(struct al_ssm_dev *dev)
+static void al_ssm_fail_outstanding(struct al_ssm_chan *chan)
 {
-	struct al_ssm_chan *chan = &dev->channel;
 	struct al_ssm_reqctx *rctx, *tmp;
 	LIST_HEAD(done);
 	unsigned long flags;
 
 	spin_lock_irqsave(&chan->lock, flags);
-	al_ssm_reap_locked(dev, &done);
+	al_ssm_reap_locked(chan, &done);
 
 	list_for_each_entry_safe(rctx, tmp, &chan->pending, list) {
 		list_del(&rctx->list);
@@ -1281,7 +1329,6 @@ static void al_ssm_fail_outstanding(struct al_ssm_dev *dev)
 	}
 	chan->pending_count = 0;
 	chan->db_reqs = chan->db_rx = chan->db_tx = 0;
-	atomic_set(&dev->total_pending, 0);
 
 	while (crypto_queue_len(&chan->backlog)) {
 		rctx = al_ssm_backlog_pop_locked(chan);
@@ -1295,13 +1342,11 @@ static void al_ssm_fail_outstanding(struct al_ssm_dev *dev)
 static void al_ssm_pci_remove(struct pci_dev *pdev)
 {
 	struct al_ssm_dev *dev = pci_get_drvdata(pdev);
-	struct al_ssm_chan *chan;
-	struct al_udma_q *tx_q, *rx_q;
 	unsigned long flags;
+	int q;
 
 	if (!dev)
 		return;
-	chan = &dev->channel;
 
 	/* No new tfm can find the device. Live tfms keep it alive by refcount. */
 	spin_lock(&g_ssm_lock);
@@ -1314,31 +1359,39 @@ static void al_ssm_pci_remove(struct pci_dev *pdev)
 	}
 
 	/* From here every submit path returns -ESHUTDOWN/-ENODEV under chan->lock. */
-	spin_lock_irqsave(&chan->lock, flags);
-	chan->stopping = true;
-	spin_unlock_irqrestore(&chan->lock, flags);
+	for (q = 0; q < dev->nq; q++) {
+		spin_lock_irqsave(&dev->chan[q].lock, flags);
+		dev->chan[q].stopping = true;
+		spin_unlock_irqrestore(&dev->chan[q].lock, flags);
+	}
 
 	/* stopping is set: the callback cannot re-arm, and nobody arms it. */
-	hrtimer_cancel(&dev->poll_timer);
+	for (q = 0; q < dev->nq; q++)
+		hrtimer_cancel(&dev->chan[q].poll_timer);
 	al_ssm_irq_teardown(dev);
 	/* After this no fault can still be in flight to a live reporter. */
 	al_ssm_devlink_fini(dev);
 
 	al_ssm_quiesce(dev);
-	al_ssm_fail_outstanding(dev);
+	for (q = 0; q < dev->nq; q++)
+		al_ssm_fail_outstanding(&dev->chan[q]);
+	atomic_set(&dev->total_pending, 0);
 
 	/* UDMA_DISABLE below only pauses new-descriptor fetch, it doesn't
 	 * drain/reset the queue - without this a live reload hung forever on
 	 * stale hardware state (#167). Matches vendor al_eth's own
 	 * al_eth_hw_stop(). See docs/kernel-boot-fixes.md Bug 6. */
-	tx_q = al_ssm_dma_tx_queue_handle_get(&dev->ssm_dma, 0);
-	rx_q = al_ssm_dma_rx_queue_handle_get(&dev->ssm_dma, 0);
-	if (tx_q && al_udma_q_reset(tx_q))
-		dev_err(&pdev->dev, "failed to reset tx queue on remove\n");
-	if (rx_q && al_udma_q_reset(rx_q))
-		dev_err(&pdev->dev, "failed to reset rx queue on remove\n");
+	for (q = 0; q < dev->nq; q++) {
+		struct al_udma_q *tx_q = al_ssm_dma_tx_queue_handle_get(&dev->ssm_dma, q);
+		struct al_udma_q *rx_q = al_ssm_dma_rx_queue_handle_get(&dev->ssm_dma, q);
 
-	al_ssm_free_channel(dev);
+		if (tx_q && al_udma_q_reset(tx_q))
+			dev_err(&pdev->dev, "failed to reset tx queue %d on remove\n", q);
+		if (rx_q && al_udma_q_reset(rx_q))
+			dev_err(&pdev->dev, "failed to reset rx queue %d on remove\n", q);
+	}
+
+	al_ssm_free_channels(dev);
 	if (al_ssm_dma_state_set(&dev->ssm_dma, UDMA_DISABLE))
 		dev_err(&pdev->dev, "failed to disable DMA on remove\n");
 	if (dev->bar4) pci_iounmap(pdev, dev->bar4);

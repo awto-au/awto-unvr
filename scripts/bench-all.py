@@ -1746,20 +1746,58 @@ CRYPT_IMPLS = (
     ("xts-aes-ce", "capi:xts-aes-ce-plain64"),
     ("xts-aes-neon", "capi:xts-aes-neon-plain64"),
     ("xts-aes-lib", "capi:xts-aes-lib-plain64"),
+    # 4 KiB dm-crypt sectors: one request per 4 KiB instead of per 512 B (#412)
+    ("xts-aes-al-ssm 4k", "capi:xts-aes-al-ssm-plain64", " 1 sector_size:4096"),
+    ("xts-aes-ce 4k", "capi:xts-aes-ce-plain64", " 1 sector_size:4096"),
 )
 CRYPT_STATE = "/dev/shm/bench-crypt.zram"
 CRYPT_MIB = 1024
 CRYPT_RUNTIME_S = 10
 
 
+def _ssm_diag(run) -> dict[str, str]:
+    """al_ssm devlink counters now ({} when the engine is absent)."""
+    rc, show = run("devlink health show", 20)
+    bdf = find_ssm_bdf(show) if rc == 0 else None
+    if not bdf:
+        return {}
+    rc, out = run(f"devlink health diagnose pci/{bdf} reporter ssm", 20)
+    return parse_ssm_diag(out) if rc == 0 else {}
+
+
+def _ssm_split(before: dict[str, str], after: dict[str, str]) -> str:
+    """Per-request cost split from two diagnose snapshots (#412): where a request's
+    time went (ns/request) and how it was completed."""
+
+    def d(k: str) -> int:
+        try:
+            return int(after[k]) - int(before[k])
+        except (KeyError, ValueError):
+            return 0
+
+    n = d("submitted")
+    if not n:
+        return "al_ssm: no requests (engine unused)"
+    db = d("doorbells")
+    batch = f" batch {n / db:.1f}" if db else ""
+    return (
+        f"al_ssm {n} req: submit {d('submit_ns') // n} ns/req, spin {d('spin_ns') // n} ns/req, "
+        f"lockwait {d('lock_wait_ns') // n} ns/req, "
+        f"inline {d('inline_done')} async {d('async')} irqs {d('irqs')} "
+        f"polls {d('poll_cycles')}{batch}"
+    )
+
+
 def bench_crypt_impls(host: str, password: str, report: Report) -> None:
     run = lambda s, t: run_remote(host, password, s, timeout=t)  # noqa: E731
-    for name, spec in CRYPT_IMPLS:
+    for name, spec, *opts in CRYPT_IMPLS:
         key = secrets.token_hex(64)
+        extra = opts[0] if opts else ""
+        ssm_before = _ssm_diag(run) if "al-ssm" in name else {}
         rc, out = run(
             f"set -e; i=$(cat /sys/class/zram-control/hot_add); echo $i > {CRYPT_STATE}; "
             f"echo {CRYPT_MIB}M > /sys/block/zram$i/disksize; "
-            f'dmsetup create btbench --table "0 {CRYPT_MIB * 2048} crypt {spec} {key} 0 /dev/zram$i 0"; echo ok',
+            f'dmsetup create btbench --table "0 {CRYPT_MIB * 2048} crypt {spec} {key} 0 /dev/zram$i 0{extra}"; echo ok',
             60,
         )
         tag = f"crypt {name}"
@@ -1781,6 +1819,50 @@ def bench_crypt_impls(host: str, password: str, report: Report) -> None:
                     "1M",
                     report,
                 )
+        run(
+            "dmsetup remove btbench 2>&1; "
+            f"echo $(cat {CRYPT_STATE}) > /sys/class/zram-control/hot_remove; rm -f {CRYPT_STATE}",
+            60,
+        )
+        if ssm_before:
+            report.info[tag] = _ssm_split(ssm_before, _ssm_diag(run))
+
+
+CRYPT_PERF_S = 2  # perf record wraps the whole fio run: 2 s is enough samples at 1M req/s
+CRYPT_PERF_ARGS = (
+    ("xts-aes-al-ssm", "capi:xts-aes-al-ssm-plain64", ""),
+    ("xts-aes-al-ssm 4k", "capi:xts-aes-al-ssm-plain64", " 1 sector_size:4096"),
+    ("xts-aes-ce", "capi:xts-aes-ce-plain64", ""),
+)
+
+
+def bench_crypt_perf(host: str, password: str, report: Report) -> None:
+    """Where the CPU goes in dm-crypt on zram: perf record -a over a 2 s fio write,
+    top symbols into the snapshot info (#412). Same dm-crypt setup as --crypt-impls."""
+    run = lambda s, t: run_remote(host, password, s, timeout=t)  # noqa: E731
+    for name, spec, extra in CRYPT_PERF_ARGS:
+        key = secrets.token_hex(64)
+        rc, out = run(
+            f"set -e; i=$(cat /sys/class/zram-control/hot_add); echo $i > {CRYPT_STATE}; "
+            f"echo {CRYPT_MIB}M > /sys/block/zram$i/disksize; "
+            f'dmsetup create btbench --table "0 {CRYPT_MIB * 2048} crypt {spec} {key} 0 /dev/zram$i 0{extra}"; echo ok',
+            60,
+        )
+        tag = f"cryptperf {name}"
+        if rc != 0:
+            report.add(tag, True, f"n/a: dm-crypt rejected {spec}: {out.strip()[-150:]}")
+        else:
+            rc, out = run(
+                "cd /dev/shm && perf record -q -a -g -o bench-crypt.perf -- "
+                "fio --name=c --filename=/dev/mapper/btbench --direct=1 --ioengine=libaio "
+                f"--rw=write --bs=1M --iodepth=8 --size={CRYPT_MIB}M --runtime={CRYPT_PERF_S} "
+                "--time_based --group_reporting >/dev/null 2>&1; "
+                "perf report -q -i bench-crypt.perf --no-children --sort sym -g none "
+                "--stdio 2>/dev/null | grep -v '^$' | head -14; rm -f bench-crypt.perf*",
+                CRYPT_PERF_S + 60,
+            )
+            report.add(tag, rc == 0, "top symbols in snapshot info")
+            report.info[tag] = " | ".join(" ".join(ln.split()) for ln in out.strip().splitlines())
         run(
             "dmsetup remove btbench 2>&1; "
             f"echo $(cat {CRYPT_STATE}) > /sys/class/zram-control/hot_remove; rm -f {CRYPT_STATE}",
@@ -3672,6 +3754,8 @@ def run_subtests(
         bench_btrfs_ram(host, pw, report)
     if args.crypt_impls:
         bench_crypt_impls(host, pw, report)
+    if args.crypt_perf:
+        bench_crypt_perf(host, pw, report)
     if not args.skip_dma:
         check()
         bench_dma(
@@ -4012,6 +4096,11 @@ def main() -> int:
         help="dm-crypt aes-xts per kernel driver on a zram device (no disk)",
     )
     ap.add_argument(
+        "--crypt-perf",
+        action="store_true",
+        help="perf record -a of dm-crypt on zram (al_ssm 512 B / 4 KiB, CE): top symbols into the snapshot",
+    )
+    ap.add_argument(
         "--usb-fio-write",
         action="store_true",
         help="with --usb-fio: also write jobs, only onto the allow-listed USB SSD",
@@ -4147,6 +4236,7 @@ def main() -> int:
         or args.btrfs_raw
         or args.hash
         or args.crypt_impls
+        or args.crypt_perf
     ):
         sys.exit("--btrfs-*/--hash/--crypt-impls are not for --idle")
     if args.idle and args.usb_fio:

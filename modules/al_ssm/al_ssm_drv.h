@@ -29,6 +29,8 @@
 #define DRV_VERSION		"2.1.0"
 
 #define AL_SSM_RING_SIZE	256
+/* UDMA v3 queues (DMA_MAX_Q_V3); one submission channel per CPU slot. */
+#define AL_SSM_MAX_QUEUES	4
 #define AL_SSM_MAX_BACKLOG	4096
 #define AL_SSM_MAX_DATA_SIZE	(256 * 1024)
 /* One UDMA descriptor length is 16 bits; see al_ssm_add_range() (#332). */
@@ -65,6 +67,7 @@
 #define AL_SSM_STALL_MS		50
 
 struct al_ssm_dev;
+struct al_ssm_chan;
 struct devlink;
 struct devlink_health_reporter;
 
@@ -92,6 +95,7 @@ struct al_ssm_reqctx {
 	bool finished;			/* chan->lock: reaped while inline_wait; submitter completes it */
 	struct skcipher_request *req;
 	struct al_ssm_dev *dev;
+	struct al_ssm_chan *chan;	/* the queue this request was submitted on */
 	enum al_crypto_dir dir;
 	enum al_crypto_sa_enc_type enc_type;
 	unsigned int nbytes;
@@ -113,6 +117,14 @@ struct al_ssm_reqctx {
 
 struct al_ssm_chan {
 	spinlock_t lock;
+	struct al_ssm_dev *dev;
+	int qid;			/* UDMA queue index */
+	struct hrtimer poll_timer;	/* soft: completion poll + doorbell flush */
+	struct tasklet_struct irq_tasklet;
+	int irq;			/* MSI-X vector, 0 = polling only */
+	char irq_name[16];
+	unsigned long stall_clock;	/* jiffies: last completion, or work became outstanding */
+	bool stall_reported;
 	void *tx_ring;
 	dma_addr_t tx_ring_dma;
 	void *tx_cdesc;
@@ -150,11 +162,9 @@ struct al_ssm_dev {
 	struct al_ssm_dma ssm_dma;
 	struct al_unit_adapter unit_adapter;
 	struct al_ssm_unit_regs_info unit_info;
-	struct al_ssm_chan channel;
+	struct al_ssm_chan chan[AL_SSM_MAX_QUEUES];
+	int nq;				/* queues in use */
 	bool crypto_registered;
-	struct hrtimer poll_timer;	/* soft: completion poll + doorbell flush */
-	struct tasklet_struct irq_tasklet;
-	int irq;			/* queue 0 MSI-X vector, 0 = polling only */
 	atomic_t total_pending;
 
 	/* devlink diagnostics (#212) + fault reporting (#182) */
@@ -173,10 +183,9 @@ struct al_ssm_dev {
 	atomic64_t stat_irqs;		/* completion interrupts taken */
 	atomic64_t stat_async;		/* returned -EINPROGRESS, completed by a reaper */
 	atomic64_t stat_submit_ns;	/* time inside al_ssm_hw_submit_locked (#412) */
+	atomic64_t stat_lock_wait_ns;	/* time submitters waited for chan->lock */
 	atomic64_t stat_spin_ns;	/* time submitters spent spinning on their request */
 	unsigned long last_completion;	/* jiffies, 0 = none since probe */
-	unsigned long stall_clock;	/* jiffies: last completion, or work became outstanding */
-	bool stall_reported;
 };
 
 /* al_ssm_devlink.c */

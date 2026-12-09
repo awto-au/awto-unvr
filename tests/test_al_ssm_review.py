@@ -94,9 +94,9 @@ def test_enqueue_refills_in_the_same_critical_section():
 def test_stall_detector_sees_a_backlog_only_hang():
     body = _code(_func_body("al_ssm_stall_check"))
     cond = body[body.index("if (pending + backlog > 0 &&") :]
-    assert "dev->stall_clock" in cond[: cond.index("{")]
+    assert "chan->stall_clock" in cond[: cond.index("{")]
     # the clock starts when the ring goes idle -> busy, not at the last completion
-    assert "dev->stall_clock = jiffies" in _func_body("al_ssm_hw_submit_locked")
+    assert "chan->stall_clock = jiffies" in _func_body("al_ssm_hw_submit_locked")
 
 
 def test_inline_waiter_owns_its_result():
@@ -287,8 +287,8 @@ def test_remove_stops_new_work_before_touching_the_engine():
     steps = [
         "g_ssm_dev = NULL",
         "crypto_unregister_skciphers",
-        "chan->stopping = true",
-        "hrtimer_cancel(&dev->poll_timer)",
+        "dev->chan[q].stopping = true",
+        "hrtimer_cancel(&dev->chan[q].poll_timer)",
         "al_ssm_quiesce(dev)",
     ]
     idx = [_pos(body, x) for x in steps]
@@ -298,9 +298,9 @@ def test_remove_stops_new_work_before_touching_the_engine():
 def test_remove_quiesces_before_freeing_buffers():
     body = _func_body("al_ssm_pci_remove")
     assert _pos(body, "al_ssm_quiesce(dev)") < _pos(
-        body, "al_ssm_fail_outstanding(dev)"
+        body, "al_ssm_fail_outstanding(&dev->chan[q])"
     )
-    assert _pos(body, "al_ssm_fail_outstanding(dev)") < _pos(
+    assert _pos(body, "al_ssm_fail_outstanding(&dev->chan[q])") < _pos(
         body, "al_ssm_free_channel"
     )
     # no request is completed (buffers unmapped/freed) in remove itself
@@ -317,7 +317,7 @@ def test_quiesce_pauses_the_queues_then_stops_bus_mastering():
 def test_fail_outstanding_reaps_then_fails_the_rest_under_the_lock():
     body = _code(_func_body("al_ssm_fail_outstanding"))
     lock = _pos(body, "spin_lock_irqsave(&chan->lock")
-    reap = _pos(body, "al_ssm_reap_locked(dev, &done)")
+    reap = _pos(body, "al_ssm_reap_locked(chan, &done)")
     pending = _pos(body, "&chan->pending")
     backlog = _pos(body, "al_ssm_backlog_pop_locked")
     unlock = _pos(body, "spin_unlock_irqrestore(&chan->lock")
@@ -350,7 +350,7 @@ def test_poll_is_armed_only_under_the_lock_remove_sets_stopping_under():
 def test_a_request_never_waits_on_nothing():
     # 6cf8d34: a request that is not completed inline must arm the poll timer
     body = _code(_func_body("al_ssm_submit_and_poll"))
-    assert body.count("al_ssm_arm_poll_locked(dev)") >= 3
+    assert body.count("al_ssm_arm_poll_locked(chan)") >= 3
     # alone -> may spin; anyone else in flight, or no window -> async + armed
     asy = body[body.index("chan->pending_count > 1") :]
     assert _pos(asy, "al_ssm_arm_poll_locked") < _pos(asy, "return -EINPROGRESS")
@@ -370,7 +370,7 @@ def test_doorbell_is_batched_and_never_left_unrung():
     assert re.search(r"!chan->pending_count \|\| chan->db_reqs >= AL_SSM_DB_BATCH", sub)
     # a deferred request implies the timer that rings it
     deferred = sub[sub.index("else") :]
-    assert "al_ssm_arm_poll_locked(dev)" in deferred[: deferred.index("atomic64_add")]
+    assert "al_ssm_arm_poll_locked(chan)" in deferred[: deferred.index("atomic64_add")]
     # the only other ring is the timer, before it reaps
     tim = _code(_func_body("al_ssm_pass_locked"))
     assert _pos(tim, "al_ssm_db_flush_locked") < _pos(tim, "al_ssm_service_locked")
@@ -397,8 +397,9 @@ def test_completion_interrupt_is_optional_and_torn_down_before_quiesce():
     # every failure leaves polling only (dev->irq stays 0)
     assert _pos(setup, "pci_enable_msix_exact") < _pos(setup, "request_irq")
     assert _pos(setup, "request_irq") < _pos(setup, "al_udma_iofic_config_ex")
-    assert _pos(setup, "al_udma_iofic_config_ex") < _pos(setup, "dev->irq = ent.vector")
-    assert _pos(setup, "dev->irq = ent.vector") < _pos(setup, "al_udma_iofic_unmask_adv")
+    # the cause stays masked until the mode is configured; failure clears chan->irq
+    assert _pos(setup, "al_udma_iofic_config_ex") < _pos(setup, "al_udma_iofic_unmask_adv")
+    assert "dev->chan[q].irq = 0" in setup
     tear = _code(_func_body("al_ssm_irq_teardown"))
     assert _pos(tear, "al_udma_iofic_mask_adv") < _pos(tear, "free_irq")
     assert _pos(tear, "free_irq") < _pos(tear, "tasklet_kill")
@@ -420,6 +421,21 @@ def test_interrupt_and_timer_run_the_same_pass():
     assert _pos(tk, "al_ssm_pass_locked") < _pos(tk, "al_udma_iofic_unmask_adv")
     # with the interrupt live the timer is a safety net, never off
     assert "safety_poll_us" in _func_body("al_ssm_poll_ns")
+
+
+def test_every_hal_call_names_the_requests_queue():
+    code = _code(SRC)
+    # one lock, ring, pending list, backlog and timer per queue; no queue 0 left
+    assert "dev->channel" not in code and "&dev->channel" not in code
+    for call in ("al_crypto_dma_prepare_nodb", "al_crypto_dma_doorbell",
+                 "al_crypto_dma_completion"):
+        for m in re.finditer(rf"{call}\(([^;]*);", code):
+            assert "chan->qid" in m.group(1), m.group(0)
+    assert "rctx->chan = &dev->chan[raw_smp_processor_id() % dev->nq]" in _code(
+        _func_body("al_ssm_prepare")
+    )
+    # a request stays on the queue it was submitted to until it completes
+    assert "rctx->chan" in _func_body("al_ssm_submit_and_poll")
 
 
 def test_tfm_holds_a_device_reference():

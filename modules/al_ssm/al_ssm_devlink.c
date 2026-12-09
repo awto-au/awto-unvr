@@ -99,14 +99,17 @@ static void al_ssm_fmsg_state(struct al_ssm_dev *dev, struct devlink_fmsg *fmsg)
 {
 	struct al_udma_q *tx_q, *rx_q;
 	unsigned long flags, last;
-	int hw_pending, backlog;
+	int hw_pending, backlog, q;
 	u64 idle_ms;
 
-	spin_lock_irqsave(&dev->channel.lock, flags);
-	hw_pending = dev->channel.pending_count;
-	backlog = crypto_queue_len(&dev->channel.backlog);
+	hw_pending = backlog = 0;
+	for (q = 0; q < dev->nq; q++) {
+		spin_lock_irqsave(&dev->chan[q].lock, flags);
+		hw_pending += dev->chan[q].pending_count;
+		backlog += crypto_queue_len(&dev->chan[q].backlog);
+		spin_unlock_irqrestore(&dev->chan[q].lock, flags);
+	}
 	last = dev->last_completion;
-	spin_unlock_irqrestore(&dev->channel.lock, flags);
 
 	idle_ms = last ? jiffies_to_msecs(jiffies - last) : 0;
 
@@ -124,10 +127,12 @@ static void al_ssm_fmsg_state(struct al_ssm_dev *dev, struct devlink_fmsg *fmsg)
 	devlink_fmsg_u64_pair_put(fmsg, "inline_done", atomic64_read(&dev->stat_inline_done));
 	devlink_fmsg_u64_pair_put(fmsg, "async", atomic64_read(&dev->stat_async));
 	devlink_fmsg_u64_pair_put(fmsg, "doorbells", atomic64_read(&dev->stat_doorbells));
-	devlink_fmsg_u32_pair_put(fmsg, "irq", dev->irq);
+	devlink_fmsg_u32_pair_put(fmsg, "queues", dev->nq);
+	devlink_fmsg_u32_pair_put(fmsg, "irq", dev->chan[0].irq);
 	devlink_fmsg_u64_pair_put(fmsg, "irqs", atomic64_read(&dev->stat_irqs));
 	devlink_fmsg_u64_pair_put(fmsg, "submit_ns", atomic64_read(&dev->stat_submit_ns));
 	devlink_fmsg_u64_pair_put(fmsg, "spin_ns", atomic64_read(&dev->stat_spin_ns));
+	devlink_fmsg_u64_pair_put(fmsg, "lock_wait_ns", atomic64_read(&dev->stat_lock_wait_ns));
 	devlink_fmsg_u64_pair_put(fmsg, "since_last_completion_ms", idle_ms);
 
 	devlink_fmsg_u32_pair_put(fmsg, "hw_pending", hw_pending);
