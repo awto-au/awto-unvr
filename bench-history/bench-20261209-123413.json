@@ -1,0 +1,56 @@
+{
+  "timestamp": "2026-12-09T12:34:13+11:00",
+  "commit": "4db448c",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "eth 1G host->box",
+      "ok": true,
+      "detail": "70.6 Mbits/sec"
+    },
+    {
+      "name": "eth 1G box->host",
+      "ok": true,
+      "detail": "944 Mbits/sec"
+    },
+    {
+      "name": "eth 1G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 1G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "7.87 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "8.09 Gbits/sec"
+    },
+    {
+      "name": "eth 10G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 10G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    }
+  ],
+  "metrics": {
+    "eth 1G host->box": 70.6,
+    "eth 1G box->host": 944.0,
+    "eth 10G host->box": 7870.0,
+    "eth 10G box->host": 8090.0
+  },
+  "info": {},
+  "all_ok": true
+}
