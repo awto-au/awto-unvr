@@ -19,6 +19,7 @@
 #include <linux/string.h>
 #include <linux/unaligned.h>
 
+#include "ubnt_boards.h"
 #include "ubnt_shim.h"
 
 static unsigned int flashsize = SZ_32M;
@@ -30,6 +31,9 @@ MODULE_PARM_DESC(cpuid, "Reported cpuid (vendor reads SoC registers)");
 static unsigned int boardrevision = 1;
 module_param(boardrevision, uint, 0444);
 MODULE_PARM_DESC(boardrevision, "Reported boardrevision");
+static unsigned int sysid = UBNT_DEFAULT_SYSID;
+module_param(sysid, uint, 0444);
+MODULE_PARM_DESC(sysid, "boardid used when the EEPROM partition is unreadable");
 
 #define EEPROM_LABEL	"EEPROM"
 #define EE_MAC		0x00
@@ -49,15 +53,6 @@ struct ident {
 
 static struct ident id;
 static DEFINE_MUTEX(hal_lock);
-
-static const struct {
-	u16 boardid;
-	const char *name, *shortname;
-} boards[] = {
-	{ 0xea16, "UniFi-NVR-4", "UNVR4" },
-	{ 0xea1a, "UniFi-NVR-4", "UNVR4" },
-	{ 0xea20, "Unifi-NVR-PRO", "UNVRPRO" },
-};
 
 static const char * const mesh_states[] = { "init", "wds", "eth", "down", "adopt" };
 
@@ -106,10 +101,18 @@ static int get_ident(struct ident *out)
 
 	mutex_lock(&hal_lock);
 	rc = scan_locked();
-	if (!rc)
+	if (!rc) {
 		*out = id;
+	} else {
+		/* Not cached: a later read retries the EEPROM. Zero MAC = unknown. */
+		memset(out, 0, sizeof(*out));
+		out->boardid = sysid;
+		out->vendorid = 0x0777;
+		pr_warn_once("ubnthal: EEPROM partition unreadable (%d), identity from sysid=%04x\n",
+			     rc, sysid);
+	}
 	mutex_unlock(&hal_lock);
-	return rc;
+	return 0;
 }
 
 /* Our own derivation (vendor's hash is not reproduced): sha256(mac, tag). */
@@ -130,22 +133,17 @@ static unsigned long ram_bytes(void)
 
 static void emit_system(struct seq_file *m, const struct ident *i)
 {
-	const char *name = "unknown", *shortname = "unknown";
+	const struct ubnt_board *b = ubnt_board_for(i->boardid, sysid);
 	u8 h[32], mac[ETH_ALEN];
 	int n;
 
-	for (n = 0; n < ARRAY_SIZE(boards); n++)
-		if (boards[n].boardid == i->boardid) {
-			name = boards[n].name;
-			shortname = boards[n].shortname;
-		}
 	seq_printf(m, "cpuid=%08x\n", cpuid);
 	seq_printf(m, "flashsize=%u\n", flashsize);
 	seq_printf(m, "ramsize=%lu\n", ram_bytes());
 	seq_printf(m, "vendorid=%04x\n", i->vendorid);
 	seq_printf(m, "systemid=%04x\n", i->boardid);
-	seq_printf(m, "shortname=%s\n", shortname);
-	seq_printf(m, "name=%s\n", name);
+	seq_printf(m, "shortname=%s\n", b->shortname);
+	seq_printf(m, "name=%s\n", b->name);
 	seq_printf(m, "boardrevision=%u\n", boardrevision);
 	seq_printf(m, "serialno=%pM\n", i->mac);
 	for (n = 0; n < NUM_ETH; n++) {
