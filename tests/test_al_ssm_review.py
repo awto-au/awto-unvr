@@ -398,11 +398,14 @@ def test_completion_interrupt_is_optional_and_torn_down_before_quiesce():
     assert "if (!use_irq)" in setup
     # every failure leaves polling only (dev->irq stays 0)
     assert _pos(setup, "pci_enable_msix_exact") < _pos(setup, "request_irq")
-    assert _pos(setup, "request_irq") < _pos(setup, "al_udma_iofic_config_ex")
-    # the cause stays masked until the mode is configured; failure clears chan->irq
+    # group B is configured and masked+cleared before any vector is live (stale
+    # cause stormed the first request_irq on a reload), unmasked after (#412)
     assert _pos(setup, "al_udma_iofic_config_ex") < _pos(
-        setup, "al_udma_iofic_unmask_adv"
+        setup, "al_udma_iofic_mask_adv"
     )
+    assert _pos(setup, "al_udma_iofic_mask_adv") < _pos(setup, "request_irq")
+    assert _pos(setup, "al_udma_iofic_clear_cause_adv") < _pos(setup, "request_irq")
+    assert _pos(setup, "request_irq") < _pos(setup, "al_udma_iofic_unmask_adv")
     assert "dev->chan[q].irq = 0" in setup
     tear = _code(_func_body("al_ssm_irq_teardown"))
     assert _pos(tear, "al_udma_iofic_mask_adv") < _pos(tear, "free_irq")

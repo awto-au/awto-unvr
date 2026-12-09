@@ -1,0 +1,99 @@
+{
+  "timestamp": "2026-12-09T22:38:12+11:00",
+  "commit": "c452899-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "crypt default seq-write-1M",
+      "ok": true,
+      "detail": "553.3 MB/s 528 iops clat 14973 us cpu 52%"
+    },
+    {
+      "name": "crypt default seq-read-1M",
+      "ok": true,
+      "detail": "1272.5 MB/s 1214 iops clat 5776 us cpu 82%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-write-1M",
+      "ok": true,
+      "detail": "473.0 MB/s 451 iops clat 17586 us cpu 95%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-read-1M",
+      "ok": true,
+      "detail": "555.5 MB/s 530 iops clat 14439 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-write-1M",
+      "ok": true,
+      "detail": "547.8 MB/s 522 iops clat 15162 us cpu 41%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-read-1M",
+      "ok": true,
+      "detail": "1260.7 MB/s 1202 iops clat 5830 us cpu 81%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-write-1M",
+      "ok": true,
+      "detail": "177.1 MB/s 169 iops clat 47214 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-read-1M",
+      "ok": true,
+      "detail": "161.5 MB/s 154 iops clat 51368 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-lib seq-write-1M",
+      "ok": true,
+      "detail": "343.6 MB/s 328 iops clat 24268 us cpu 96%"
+    },
+    {
+      "name": "crypt xts-aes-lib seq-read-1M",
+      "ok": true,
+      "detail": "391.7 MB/s 374 iops clat 20821 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm 4k seq-write-1M",
+      "ok": true,
+      "detail": "611.9 MB/s 584 iops clat 13576 us cpu 38%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm 4k seq-read-1M",
+      "ok": true,
+      "detail": "1632.1 MB/s 1556 iops clat 4503 us cpu 70%"
+    },
+    {
+      "name": "crypt xts-aes-ce 4k seq-write-1M",
+      "ok": true,
+      "detail": "554.4 MB/s 529 iops clat 14985 us cpu 35%"
+    },
+    {
+      "name": "crypt xts-aes-ce 4k seq-read-1M",
+      "ok": true,
+      "detail": "1268.0 MB/s 1209 iops clat 5796 us cpu 59%"
+    }
+  ],
+  "metrics": {
+    "crypt default seq-write-1M": 553.292948,
+    "crypt default seq-read-1M": 1272.529438,
+    "crypt xts-aes-al-ssm seq-write-1M": 472.969358,
+    "crypt xts-aes-al-ssm seq-read-1M": 555.504348,
+    "crypt xts-aes-ce seq-write-1M": 547.847976,
+    "crypt xts-aes-ce seq-read-1M": 1260.681714,
+    "crypt xts-aes-neon seq-write-1M": 177.059428,
+    "crypt xts-aes-neon seq-read-1M": 161.455864,
+    "crypt xts-aes-lib seq-write-1M": 343.628968,
+    "crypt xts-aes-lib seq-read-1M": 391.737695,
+    "crypt xts-aes-al-ssm 4k seq-write-1M": 611.887503,
+    "crypt xts-aes-al-ssm 4k seq-read-1M": 1632.050196,
+    "crypt xts-aes-ce 4k seq-write-1M": 554.39542,
+    "crypt xts-aes-ce 4k seq-read-1M": 1268.021012
+  },
+  "info": {
+    "crypt xts-aes-al-ssm": "al_ssm 20113224 req: submit 0 ns/req, spin 0 ns/req, lockwait 0 ns/req, inline 12022 async 20101202 irqs 12939785 polls 69122 batch 1.0",
+    "crypt xts-aes-al-ssm 4k": "al_ssm 5481193 req: submit 0 ns/req, spin 0 ns/req, lockwait 0 ns/req, inline 76052 async 5405141 irqs 4661839 polls 39205 batch 1.1"
+  },
+  "all_ok": true
+}

@@ -723,7 +723,10 @@ static void al_ssm_irq_tasklet(struct tasklet_struct *t)
 
 	al_ssm_run_done(&done);
 	al_ssm_stall_check(chan, pending, backlog);
-	/* Per-queue mode masks the cause when it fires: unmask after the reap. */
+	/* Per-queue mode masks the cause when it fires: clear, then unmask after the reap. */
+	al_udma_iofic_clear_cause_adv(&dev->ssm_dma.m2m_udma.rx_udma,
+				      AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B,
+				      BIT(chan->qid));
 	al_udma_iofic_unmask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
 				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, BIT(chan->qid));
 }
@@ -760,6 +763,18 @@ static void al_ssm_irq_setup(struct al_ssm_dev *dev)
 			 2 + dev->nq, rc);
 		return;
 	}
+	/* Configure and quiesce group B before any vector is live: a stale
+	 * unmasked/pending cause storms the first request_irq(). */
+	rc = al_udma_iofic_config_ex(&dev->ssm_dma.m2m_udma.tx_udma, &cfg);
+	if (rc) {
+		dev_warn(dev->dev, "iofic config failed (%d): polling only\n", rc);
+		pci_disable_msix(dev->pdev);
+		return;
+	}
+	al_udma_iofic_mask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
+			       AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, ~0U);
+	al_udma_iofic_clear_cause_adv(&dev->ssm_dma.m2m_udma.rx_udma,
+				      AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B, ~0U);
 	for (q = 0; q < dev->nq; q++) {
 		struct al_ssm_chan *chan = &dev->chan[q];
 
@@ -773,11 +788,6 @@ static void al_ssm_irq_setup(struct al_ssm_dev *dev)
 		}
 		chan->irq = ent[q].vector;
 		irq_set_affinity_hint(chan->irq, cpumask_of(q % num_online_cpus()));
-	}
-	rc = al_udma_iofic_config_ex(&dev->ssm_dma.m2m_udma.tx_udma, &cfg);
-	if (rc) {
-		dev_warn(dev->dev, "iofic config failed (%d): polling only\n", rc);
-		goto err;
 	}
 	al_udma_iofic_unmask_adv(&dev->ssm_dma.m2m_udma.rx_udma,
 				 AL_UDMA_IOFIC_LEVEL_PRIMARY, AL_INT_GROUP_B,

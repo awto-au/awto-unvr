@@ -1,0 +1,127 @@
+{
+  "timestamp": "2026-12-09T22:29:51+11:00",
+  "commit": "c452899",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "crypt default seq-write-1M",
+      "ok": true,
+      "detail": "525.8 MB/s 501 iops clat 15736 us cpu 53%"
+    },
+    {
+      "name": "crypt default seq-read-1M",
+      "ok": true,
+      "detail": "1206.5 MB/s 1151 iops clat 6091 us cpu 88%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-write-1M",
+      "ok": true,
+      "detail": "547.3 MB/s 522 iops clat 15091 us cpu 87%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm seq-read-1M",
+      "ok": true,
+      "detail": "777.7 MB/s 742 iops clat 9636 us cpu 96%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-write-1M",
+      "ok": true,
+      "detail": "537.0 MB/s 512 iops clat 15427 us cpu 52%"
+    },
+    {
+      "name": "crypt xts-aes-ce seq-read-1M",
+      "ok": true,
+      "detail": "1211.5 MB/s 1155 iops clat 6066 us cpu 85%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-write-1M",
+      "ok": true,
+      "detail": "164.9 MB/s 157 iops clat 50709 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-neon seq-read-1M",
+      "ok": true,
+      "detail": "151.2 MB/s 144 iops clat 54814 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-lib seq-write-1M",
+      "ok": true,
+      "detail": "320.3 MB/s 305 iops clat 26030 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-lib seq-read-1M",
+      "ok": true,
+      "detail": "355.5 MB/s 339 iops clat 22941 us cpu 97%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm 4k seq-write-1M",
+      "ok": true,
+      "detail": "595.8 MB/s 568 iops clat 13939 us cpu 37%"
+    },
+    {
+      "name": "crypt xts-aes-al-ssm 4k seq-read-1M",
+      "ok": true,
+      "detail": "1506.3 MB/s 1437 iops clat 4878 us cpu 55%"
+    },
+    {
+      "name": "crypt xts-aes-ce 4k seq-write-1M",
+      "ok": true,
+      "detail": "551.6 MB/s 526 iops clat 15034 us cpu 41%"
+    },
+    {
+      "name": "crypt xts-aes-ce 4k seq-read-1M",
+      "ok": true,
+      "detail": "1205.1 MB/s 1149 iops clat 6099 us cpu 69%"
+    },
+    {
+      "name": "cryptperf xts-aes-al-ssm",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "cryptperf xts-aes-al-ssm 4k",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "cryptperf xts-aes-ce",
+      "ok": true,
+      "detail": "top symbols in snapshot info"
+    },
+    {
+      "name": "md raid5 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +96032"
+    },
+    {
+      "name": "md raid6 loop/tmpfs (not a disk test)",
+      "ok": true,
+      "detail": "submitted +134944"
+    }
+  ],
+  "metrics": {
+    "crypt default seq-write-1M": 525.753954,
+    "crypt default seq-read-1M": 1206.459968,
+    "crypt xts-aes-al-ssm seq-write-1M": 547.27436,
+    "crypt xts-aes-al-ssm seq-read-1M": 777.708711,
+    "crypt xts-aes-ce seq-write-1M": 536.958031,
+    "crypt xts-aes-ce seq-read-1M": 1211.508417,
+    "crypt xts-aes-neon seq-write-1M": 164.916392,
+    "crypt xts-aes-neon seq-read-1M": 151.197793,
+    "crypt xts-aes-lib seq-write-1M": 320.305238,
+    "crypt xts-aes-lib seq-read-1M": 355.454812,
+    "crypt xts-aes-al-ssm 4k seq-write-1M": 595.760397,
+    "crypt xts-aes-al-ssm 4k seq-read-1M": 1506.338505,
+    "crypt xts-aes-ce 4k seq-write-1M": 551.617572,
+    "crypt xts-aes-ce 4k seq-read-1M": 1205.112743
+  },
+  "info": {
+    "crypt xts-aes-al-ssm": "al_ssm 25907016 req: submit 0 ns/req, spin 0 ns/req, lockwait 0 ns/req, inline 26065 async 25880951 irqs 0 polls 2239182 batch 1.3",
+    "crypt xts-aes-al-ssm 4k": "al_ssm 5134825 req: submit 0 ns/req, spin 0 ns/req, lockwait 0 ns/req, inline 53666 async 5065040 irqs 0 polls 637481 batch 3.9",
+    "cryptperf xts-aes-al-ssm": "30.46% [k] _raw_spin_unlock_irqrestore | 7.28% [k] lzo1x_1_do_compress.isra.0 | 5.57% [k] lzogeneric1x_1_compress.isra.0 | 5.10% [k] handle_softirqs | 4.33% [k] __pi_memset_generic | 3.47% [k] __pi_memcpy_generic | 2.86% [k] al_ssm_prepare.constprop.0 | 2.32% [k] crypt_convert_block_skcipher | 2.17% [k] dma_direct_map_sg | 1.69% [k] dma_direct_unmap_sg | 1.56% [k] __kmalloc_noprof | 1.56% [k] kcryptd_async_done | 1.36% [.] get_io_u | 1.34% [k] dma_direct_map_phys",
+    "cryptperf xts-aes-al-ssm 4k": "15.53% [k] lzo1x_1_do_compress.isra.0 | 12.27% [k] lzogeneric1x_1_compress.isra.0 | 11.20% [k] _raw_spin_unlock_irqrestore | 7.46% [k] __pi_memset_generic | 5.89% [k] __pi_memcpy_generic | 3.12% [k] handle_softirqs | 2.82% [.] get_io_u | 1.93% [k] default_idle_call | 1.91% [k] _raw_spin_unlock | 1.79% [k] finish_task_switch.isra.0 | 1.69% [.] get_cycles_per_msec | 1.34% [k] al_ssm_prepare.constprop.0 | 1.22% [k] zram_write_page | 1.20% [k] mutex_unlock",
+    "cryptperf xts-aes-ce": "12.51% [k] aes_encrypt_block4x | 12.41% [k] ce_aes_xts_encrypt | 10.86% [k] lzo1x_1_do_compress.isra.0 | 8.76% [k] lzogeneric1x_1_compress.isra.0 | 7.27% [k] __pi_memset_generic | 3.75% [k] __pi_memcpy_generic | 2.56% [k] crypt_convert_block_skcipher | 2.07% [k] crypt_convert.isra.0 | 2.02% [k] finish_task_switch.isra.0 | 1.83% [k] kernel_neon_begin | 1.71% [.] get_io_u | 1.68% [k] _raw_spin_unlock_irqrestore | 1.62% [k] default_idle_call | 1.35% [k] _raw_spin_unlock"
+  },
+  "all_ok": true
+}
