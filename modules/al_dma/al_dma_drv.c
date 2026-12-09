@@ -117,9 +117,9 @@ static int ring_alloc_order = 10;  /* 1024 descriptors */
 module_param(ring_alloc_order, int, 0444);
 MODULE_PARM_DESC(ring_alloc_order, "Descriptor ring size as power of 2 (default: 10 = 1024)");
 
-static bool enable_pq;
+static bool enable_pq = true;
 module_param(enable_pq, bool, 0444);
-MODULE_PARM_DESC(enable_pq, "Advertise DMA_PQ (default: off, withdrawn since #169)");
+MODULE_PARM_DESC(enable_pq, "Advertise DMA_PQ (default: on; Q ops over 8 KiB are refused, #169)");
 
 static inline struct al_dma_chan *to_al_dma_chan(struct dma_chan *c)
 {
@@ -1071,8 +1071,8 @@ static int al_dma_pci_probe(struct pci_dev *pdev,
 	dma_cap_set(DMA_MEMCPY, dma->cap_mask);
 	dma_cap_set(DMA_XOR, dma->cap_mask);
 	/*
-	 * DMA_PQ withdrawn (#169): md RAID6 would offload here. Opt in with
-	 * enable_pq=1 to test; make it the default only once #169 is closed.
+	 * DMA_PQ: md RAID6 offloads here. Q ops over 8 KiB are refused in
+	 * prep (#169); enable_pq=0 withdraws it.
 	 */
 	if (enable_pq)
 		dma_cap_set(DMA_PQ, dma->cap_mask);

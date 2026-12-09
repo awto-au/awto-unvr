@@ -3108,6 +3108,91 @@ def bench_ssm(
             report.add("ssm teardown", False, f"rc={rc}: {out.strip()[-200:]}")
 
 
+# ======== md RAID5/6 on loop devices over tmpfs (opt-in: --md) ========
+# Not a disk test: members are /dev/shm files, so this exercises md's
+# async_tx path (XOR / PQ through al_dma when it advertises them) and checks
+# the result against md's own software check and a degraded read (#319).
+
+MD_DEV = "/dev/md66"
+MD_DIR = "/dev/shm/alssm-md"
+MD_PATTERN = "/dev/shm/alssm-md.pat"
+MD_DMA_BDF = "0000:00:05.0"
+# Expected: 6 x 64 MiB members, 128 MiB written/read/checked at >= 20 MiB/s
+# (software floor) ~ 20 s for the level; 3x margin -> 120 s ssh limit. On
+# expiry rc 124: phase FAILs, box may need a reboot.
+MD_SSH_TIMEOUT_S = 120
+MD_LEVELS = {"5": (6, 1), "6": (6, 2)}  # level -> (members, members to fail)
+_MD_FIELD = re.compile(r"(\w+):\s+(\S+)")
+
+
+def judge_md(out: str, before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """Failure strings for one md level; empty = pass. `out` carries the
+    markers CMP_OK, DEGRADED_OK, MISMATCH=<n> printed by the remote script."""
+    fails = []
+    if "CMP_OK" not in out:
+        fails.append("readback differs from what was written")
+    if "DEGRADED_OK" not in out:
+        fails.append("degraded readback differs")
+    m = re.search(r"MISMATCH=(\d+)", out)
+    if not m or int(m[1]) != 0:
+        fails.append(f"md check mismatch_cnt={m[1] if m else '?'}")
+    try:
+        sub = int(after["submitted"]) - int(before["submitted"])
+        err = int(after["errors"]) - int(before["errors"])
+    except (KeyError, ValueError):
+        return [*fails, "dma diagnose lacks counters"]
+    if sub <= 0:
+        fails.append("al_dma saw no ops: md used the CPU")
+    if err:
+        fails.append(f"al_dma reported {err} errors")
+    return fails
+
+
+def _md_script(level: str, members: int, nfail: int) -> str:
+    devs = " ".join(f"/dev/loop2{i}" for i in range(members))
+    failed = " ".join(f"/dev/loop2{i}" for i in range(nfail))
+    return f"""set -e
+cleanup() {{ mdadm --stop {MD_DEV} >/dev/null 2>&1; for i in $(seq 0 {members - 1}); do
+  losetup -d /dev/loop2$i 2>/dev/null; done; rm -rf {MD_DIR} {MD_PATTERN}; }}
+trap cleanup EXIT
+mkdir -p {MD_DIR}
+head -c $((128*1024*1024)) /dev/urandom > {MD_PATTERN}
+for i in $(seq 0 {members - 1}); do truncate -s 64M {MD_DIR}/d$i; losetup /dev/loop2$i {MD_DIR}/d$i; done
+mdadm --create {MD_DEV} --run --level={level} --raid-devices={members} --chunk=64 --assume-clean {devs} >/dev/null 2>&1
+dd if={MD_PATTERN} of={MD_DEV} bs=1M oflag=direct status=none
+cmp -n $((128*1024*1024)) {MD_DEV} {MD_PATTERN} && echo CMP_OK
+echo check > /sys/block/md66/md/sync_action
+mdadm --wait {MD_DEV} || true
+echo MISMATCH=$(cat /sys/block/md66/md/mismatch_cnt)
+mdadm {MD_DEV} --fail {failed} >/dev/null 2>&1
+echo 3 > /proc/sys/vm/drop_caches
+cmp -n $((128*1024*1024)) {MD_DEV} {MD_PATTERN} && echo DEGRADED_OK
+"""
+
+
+def bench_md(host: str, password: str, report: Report) -> None:
+    def remote(script: str) -> tuple[int, str]:
+        return run_remote(host, password, script, timeout=MD_SSH_TIMEOUT_S)
+
+    def diag() -> dict[str, str]:
+        rc, out = remote(f"devlink health diagnose pci/{MD_DMA_BDF} reporter dma")
+        return dict(_MD_FIELD.findall(out)) if rc == 0 else {}
+
+    for level, (members, nfail) in MD_LEVELS.items():
+        before = diag()
+        rc, out = remote(_md_script(level, members, nfail))
+        after = diag()
+        fails = judge_md(out, before, after)
+        if rc not in (0, 1):  # cmp failure exits 1 under set -e
+            fails.append(f"rc={rc} (124 = hang, reboot)")
+        detail = (
+            f"submitted +{int(after.get('submitted', 0)) - int(before.get('submitted', 0))}"
+            if not fails
+            else "; ".join(fails)
+        )
+        report.add(f"md raid{level} loop/tmpfs (not a disk test)", not fails, detail)
+
+
 # ======== Memory + CPU stress (opt-in: --stress) ========
 # memtester is memtest86-style over an mmap'd region; stress-ng loads CPU, VM
 # and cache. Stability / thermal check, not a throughput number. Needs both on
@@ -3606,6 +3691,8 @@ def run_subtests(
             mib=args.ssm_mib,
             unbind=args.ssm_unbind_under_load,
         )
+    if args.md:
+        bench_md(host, pw, report)
     if args.stress:
         bench_stress(host, pw, report, secs=args.stress_secs)
 
@@ -3942,13 +4029,18 @@ def main() -> int:
     ap.add_argument(
         "--dma-pq",
         action="store_true",
-        help="with --dma-reload: reload with enable_pq=1 and run PQ at 8/16 KiB (#169)",
+        help="with --dma-reload: reload with enable_pq=1 (the default) and run PQ at 8/16 KiB (#169)",
     )
     ap.add_argument("--i-accept-a-reboot", action="store_true")
     ap.add_argument(
         "--ssm",
         action="store_true",
         help="also drive al_ssm through dm-crypt: integrity + quiesce (#267, #300)",
+    )
+    ap.add_argument(
+        "--md",
+        action="store_true",
+        help="md RAID5/6 on loop devices over tmpfs: async_tx XOR/PQ via al_dma (#319)",
     )
     ap.add_argument("--ssm-writers", type=int, default=4)
     ap.add_argument("--ssm-mib", type=int, default=64)
@@ -4061,7 +4153,7 @@ def main() -> int:
     if args.idle:
         heavy = [
             f
-            for f in ("ssm", "stress", "dma_reload", "dma_pq", "save_baseline")
+            for f in ("ssm", "md", "stress", "dma_reload", "dma_pq", "save_baseline")
             if getattr(args, f)
         ]
         if heavy or args.out:
