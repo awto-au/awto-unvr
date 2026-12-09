@@ -1324,6 +1324,15 @@ def cmd_build_dtb(extra: list[str]) -> int:
 
 
 @command(
+    "install snmpd + syslog forward to the LAN monitor box (scripts/monitor-agent-install.py, #411)",
+    args="[--check]",
+    kind="action",
+)
+def cmd_monitor_agent_install(extra: list[str]) -> int:
+    return _run_script("scripts/monitor-agent-install.py", extra)
+
+
+@command(
     "dtschema-validate the board DTB against kernel bindings (scripts/dtbs-check.py)",
     kind="action",
 )
