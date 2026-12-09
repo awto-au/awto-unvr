@@ -18,14 +18,14 @@ Status as of 2026-10-11, HEAD `bc79402`, box `7.3.0-rc6-c352697+`. Per-issue dis
 | # | Work item | Bugs prevented | Effort | Risk | Issue | Status |
 |---|---|---|---|---|---|---|
 | 1 | al_dma: dmaengine descriptor contract | silent leak/corruption on md RAID5 (XOR advertised, `MD_RAID456` built) | S | low | #278 | done (`1d6b480`, `5455587`, `c2d432c`, `c073b10`); dmatest 20000 ops, 0 failures. IRQ completion open, parked (#241) |
-| 2 | al_thermal: report correct millidegrees, fix remove path, drop PBS HAL | critical trip can never fire (confirmed); double free on rmmod | S | low | #279, #280 | partial: #279, #294 done; #280 fixed (`580b279`), unverified; PBS HAL (~3,500 lines) not removed |
-| 3 | al_ssm: crypto-API contract (flags, GFP, backlog, BH) + test via dm-crypt/EXTRA_TESTS | #267 closed by reading (AF_ALG mask); contract gaps feed #182 | S flags/tests, M engine | med | #282, #267, #182 | not started: #282, #291, #300, #301 open (umbrella #318); #267 residual is a bench-all label |
-| 4 | al_nand: `setup_interface()` for ONFI timing, then exec_op | wrong SET FEATURES address/payload | M (+L for exec_op) | med | #281, #268 | partial: `setup_interface()` done (#281, `6f94327`); exec_op open (#268) |
+| 2 | al_thermal: report correct millidegrees, fix remove path, drop PBS HAL | critical trip can never fire (confirmed); double free on rmmod | S | low | #279, #280 | partial: #279, #294, #280 done and box-verified (`92077bb`, `e17bb76`, `580b279`); 4 uncalled sensor + 4 uncalled PBS functions retired (#284); PBS HAL read-for-chip-id (~3,500 lines of regs) stays, replacing it by a DT compatible needs a box check |
+| 3 | al_ssm: crypto-API contract (flags, GFP, backlog, BH) + test via dm-crypt/EXTRA_TESTS | #267 closed by reading (AF_ALG mask); contract gaps feed #182 | S flags/tests, M engine | med | #282, #267, #182 | #282, #291 done (`2f19409`); #300, #301 and `crypto_engine` open under umbrella #318 |
+| 4 | al_nand: `setup_interface()` for ONFI timing, then exec_op | wrong SET FEATURES address/payload | M (+L for exec_op) | med | #281, #268 | partial: `setup_interface()` done (#281, `6f94327`); exec_op open (#268, umbrella #320) |
 | 5 | Retire unreferenced vendor state machines to `debris/` | removes ~14k lines nothing executes (8.5k conditional on SerDes group) | S, mechanical | low | #325 | done: 31.5k lines to `debris/code/` (23.0k Linux modules, 8.5k U-Boot); evidence table under "Item 5 evidence"; `git log --grep '#325'`. Function-level leftovers listed there, not retired |
-| 6 | al_eth: ethtool completeness, tunables, `dimlib` | missing `ethtool -m`/FEC; sysfs knobs duplicate ethtool | S | low | #326 | not started |
-| 7 | al_eth 1G: phylib `adjust_link` -> phylink | one link path for both ports | M | med | #327 | not started |
-| 8 | SerDes as `drivers/phy` provider + DT tuning | #207, `BUG()`s, per-module copies | L | med | #283, #207 | partial: #283 done (`92077bb`); phy provider and DT taps open (#207) |
-| 9 | al_reboot -> `sp805_wdt` restart | one less module; unproven | S (needs reboot) | med | #328 | not started |
+| 6 | al_eth: ethtool completeness, tunables, `dimlib` | missing `ethtool -m`/FEC; sysfs knobs duplicate ethtool | S | low | #326 | done (`c33e07c`: rx-copybreak tunable; `ethtool -m` already worked via `sfp_bus`); FEC, standard stats, dimlib skipped by design, reasons on #326 |
+| 7 | al_eth 1G: phylib `adjust_link` -> phylink | one link path for both ports | M | med | #327 | open, optional; moved to #407 item 4 (1G works through phylib at line rate) |
+| 8 | SerDes as `drivers/phy` provider + DT tuning | #207, `BUG()`s, per-module copies | L | med | #283, #207 | partial: #283 done (`92077bb`); DT taps done (#207: `199b27a` Linux, `aec7bbb` U-Boot); `drivers/phy` provider open (L, no issue yet; #407) |
+| 9 | al_reboot -> `sp805_wdt` restart | one less module; unproven | S (needs reboot) | med | #328 | open; test is a reboot with `al_reboot` blacklisted, dropped from #354 (no console, Dan 2026-11-14) |
 | 10 | One HAL source tree | 4 diverging UDMA copies | L | med | #256, #264 | partial: `modules/al_hal/` is the single source for 23 files shared by al_eth/al_dma/al_ssm/al_nand/al_thermal; U-Boot and EDK2 stage from `modules/al_eth` (#256). al_ssm keeps the gen B UDMA, 26 registered forks; see "Item 10 evidence". Carries need a box check (#264) |
 
 - 1-4 are the ones that can hide a #274: silent data-path divergence from a generic contract.
@@ -63,7 +63,7 @@ Kept (dead by the scan, not retired):
 |---|---|---|
 | `al_eth/al_hal_eth_main.c` | 2,051 of 7,919 (59 functions) | staged into U-Boot and EDK2 (#256); U-Boot calls `al_eth_flr_rmn_restore_params`; the RX/TX parser tables are annotated by `scripts/designate-al-eth-tables.py` |
 | `al_nand/al_hal_nand.c` | 909 of 2,131 (13 functions) | `al_nand_properties_encode` is used by `tests/c/al_nand_host.c`; page read/write command generators belong to item 3/4 (exec_op) |
-| `al_thermal/al_hal_pbs_utils.c`, `al_hal_thermal_sensor.c` | 77 + 103 | item 2 (PBS HAL removal) |
+| `al_thermal/al_hal_pbs_utils.c`, `al_hal_thermal_sensor.c` | 0 | dead functions retired (`debris/code/al_thermal-unused-hal/`); the PBS chip-id read stays (item 2) |
 | `al_*/al_hal_udma_*`, `al_hal_iofic*`, `al_hal_ssm_raid*`, `al_hal_m2m_udma*` | ~5,800 dead across copies | item 10 (one HAL tree) is merging these |
 | `al_eth/alpine_serdes.c` lock/trylock/unlock | 21 | uncalled; tied to #310 |
 
