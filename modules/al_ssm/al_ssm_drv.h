@@ -10,6 +10,7 @@
 
 #include <linux/atomic.h>
 #include <linux/kref.h>
+#include <linux/hrtimer.h>
 #include <linux/list.h>
 #include <linux/pci.h>
 #include <linux/spinlock.h>
@@ -24,11 +25,10 @@
 #include "al_hal_unit_adapter.h"
 
 #define DRV_NAME		"al_ssm"
-#define DRV_VERSION		"2.0.4"
+#define DRV_VERSION		"2.1.0"
 
 #define AL_SSM_RING_SIZE	256
 #define AL_SSM_MAX_BACKLOG	4096
-#define AL_SSM_POLL_INTERVAL_US	100
 #define AL_SSM_MAX_DATA_SIZE	(256 * 1024)
 /* One UDMA descriptor length is 16 bits; see al_ssm_add_range() (#332). */
 #define AL_SSM_MAX_DESC_LEN	(32 * 1024)
@@ -95,6 +95,7 @@ struct al_ssm_reqctx {
 	struct al_buf dst_bufs[AL_SSM_MAX_DATA_BUFS];
 	unsigned int src_num, dst_num;
 	u8 next_iv[AES_BLOCK_SIZE];	/* CBC decrypt: output IV saved from the input */
+	struct al_crypto_transaction xaction;	/* built in prepare, outside chan->lock */
 
 	dma_addr_t hw_dma;
 	struct al_ssm_hwbuf hw __aligned(CRYPTO_DMA_ALIGN);
@@ -116,6 +117,7 @@ struct al_ssm_chan {
 	int pending_count;
 	struct crypto_queue backlog;	/* waiting for ring space; MAY_BACKLOG contract */
 	bool stopping;		/* chan->lock: remove started, refuse new work (#301) */
+	bool poll_armed;	/* chan->lock: poll_timer is queued or its callback will re-queue */
 };
 
 struct al_ssm_ctx {
@@ -140,8 +142,7 @@ struct al_ssm_dev {
 	struct al_ssm_unit_regs_info unit_info;
 	struct al_ssm_chan channel;
 	bool crypto_registered;
-	struct workqueue_struct *wq;
-	struct delayed_work poll_work;
+	struct hrtimer poll_timer;	/* soft: completion safety net + doorbell flush */
 	atomic_t total_pending;
 
 	/* devlink diagnostics (#212) + fault reporting (#182) */
@@ -155,6 +156,10 @@ struct al_ssm_dev {
 	atomic64_t stat_errors;
 	atomic64_t stat_poll_cycles;
 	atomic64_t stat_fallback;	/* requests served by software */
+	atomic64_t stat_inline_done;	/* finished inside the submitter's spin window */
+	atomic64_t stat_async;		/* returned -EINPROGRESS, completed by a reaper */
+	atomic64_t stat_submit_ns;	/* time inside al_ssm_hw_submit_locked (#412) */
+	atomic64_t stat_spin_ns;	/* time submitters spent spinning on their request */
 	unsigned long last_completion;	/* jiffies, 0 = none since probe */
 	unsigned long stall_clock;	/* jiffies: last completion, or work became outstanding */
 	bool stall_reported;

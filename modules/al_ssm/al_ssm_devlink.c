@@ -121,6 +121,10 @@ static void al_ssm_fmsg_state(struct al_ssm_dev *dev, struct devlink_fmsg *fmsg)
 	devlink_fmsg_u64_pair_put(fmsg, "errors", atomic64_read(&dev->stat_errors));
 	devlink_fmsg_u64_pair_put(fmsg, "poll_cycles", atomic64_read(&dev->stat_poll_cycles));
 	devlink_fmsg_u64_pair_put(fmsg, "fallback", atomic64_read(&dev->stat_fallback));
+	devlink_fmsg_u64_pair_put(fmsg, "inline_done", atomic64_read(&dev->stat_inline_done));
+	devlink_fmsg_u64_pair_put(fmsg, "async", atomic64_read(&dev->stat_async));
+	devlink_fmsg_u64_pair_put(fmsg, "submit_ns", atomic64_read(&dev->stat_submit_ns));
+	devlink_fmsg_u64_pair_put(fmsg, "spin_ns", atomic64_read(&dev->stat_spin_ns));
 	devlink_fmsg_u64_pair_put(fmsg, "since_last_completion_ms", idle_ms);
 
 	devlink_fmsg_u32_pair_put(fmsg, "hw_pending", hw_pending);

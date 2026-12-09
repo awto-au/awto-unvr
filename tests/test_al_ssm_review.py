@@ -72,8 +72,7 @@ def test_one_function_consumes_completions_and_every_pass_refills():
     svc = _code(_func_body("al_ssm_service_locked"))
     assert _pos(svc, "al_ssm_reap_locked") < _pos(svc, "al_ssm_fill_locked")
     assert "al_ssm_service_locked(" in _func_body("al_ssm_submit_and_poll")
-    assert "al_ssm_service_locked(" in _func_body("al_ssm_service")
-    assert "al_ssm_service(dev)" in _func_body("al_ssm_poll_completions")
+    assert "al_ssm_service_locked(" in _func_body("al_ssm_poll_timer")
 
 
 def test_refill_is_not_gated_on_the_caller_having_completed_something():
@@ -93,7 +92,7 @@ def test_enqueue_refills_in_the_same_critical_section():
 
 
 def test_stall_detector_sees_a_backlog_only_hang():
-    body = _code(_func_body("al_ssm_poll_completions"))
+    body = _code(_func_body("al_ssm_poll_timer"))
     cond = body[body.index("if (pending + backlog > 0 &&") :]
     assert "dev->stall_clock" in cond[: cond.index("{")]
     # the clock starts when the ring goes idle -> busy, not at the last completion
@@ -142,8 +141,9 @@ def test_a_request_is_never_one_buffer():
     assert "AL_SSM_MAX_DESC_LEN" in add and "-E2BIG" in add
     # every buffer the engine sees comes from the splitter
     assert "al_ssm_add_range" in _func_body("al_ssm_sg_to_bufs")
-    sub = _code(_func_body("al_ssm_hw_submit_locked"))
-    assert "rctx->src_bufs" in sub and "rctx->dst_bufs" in sub
+    sub = _code(_func_body("al_ssm_prepare"))
+    assert "rctx->xaction.src.bufs = rctx->src_bufs" in sub
+    assert "rctx->xaction.dst.bufs = rctx->dst_bufs" in sub
     assert not re.search(r"\.len\s*=\s*rctx->nbytes", sub)
 
 
@@ -158,10 +158,10 @@ REQUEST_PATH = (
     "al_ssm_reap_locked",
     "al_ssm_fill_locked",
     "al_ssm_service_locked",
-    "al_ssm_service",
+    "al_ssm_arm_poll_locked",
     "al_ssm_complete_one",
     "al_ssm_run_done",
-    "al_ssm_poll_completions",
+    "al_ssm_poll_timer",
     "al_ssm_do_fallback",
 )
 
@@ -288,14 +288,11 @@ def test_remove_stops_new_work_before_touching_the_engine():
         "g_ssm_dev = NULL",
         "crypto_unregister_skciphers",
         "chan->stopping = true",
-        "disable_delayed_work_sync(&dev->poll_work)",
-        "destroy_workqueue(dev->wq)",
+        "hrtimer_cancel(&dev->poll_timer)",
         "al_ssm_quiesce(dev)",
     ]
     idx = [_pos(body, x) for x in steps]
     assert idx == sorted(idx), steps
-    # the worker re-arms itself: cancel_delayed_work_sync would let it back in
-    assert "cancel_delayed_work_sync" not in SRC
 
 
 def test_remove_quiesces_before_freeing_buffers():
@@ -342,10 +339,28 @@ def test_submit_refuses_once_stopping_under_the_channel_lock():
 
 
 def test_poll_is_armed_only_under_the_lock_remove_sets_stopping_under():
-    body = _func_body("al_ssm_schedule_poll")
-    assert "spin_lock_irqsave(&chan->lock" in body
-    assert _pos(body, "if (!chan->stopping)") < _pos(body, "mod_delayed_work")
-    assert not re.search(r"mod_delayed_work\(", _code(SRC.replace(body, "")))
+    body = _func_body("al_ssm_arm_poll_locked")
+    assert _pos(body, "chan->stopping") < _pos(body, "hrtimer_start")
+    # the only start; the callback re-queues itself with hrtimer_forward_now
+    assert _code(SRC).count("hrtimer_start(") == 1
+    cb = _code(_func_body("al_ssm_poll_timer"))
+    assert _pos(cb, "!chan->stopping") < _pos(cb, "hrtimer_forward_now")
+
+
+def test_a_request_never_waits_on_nothing():
+    # 6cf8d34: a request that is not completed inline must arm the poll timer
+    body = _code(_func_body("al_ssm_submit_and_poll"))
+    assert body.count("al_ssm_arm_poll_locked(dev)") >= 3
+    # alone -> may spin; anyone else in flight, or no window -> async + armed
+    asy = body[body.index("chan->pending_count > 1") :]
+    assert _pos(asy, "al_ssm_arm_poll_locked") < _pos(asy, "return -EINPROGRESS")
+
+
+def test_locked_section_only_writes_descriptors():
+    # the transaction is built in prepare, outside chan->lock
+    assert "rctx->xaction.src.bufs" in _func_body("al_ssm_prepare")
+    sub = _code(_func_body("al_ssm_hw_submit_locked"))
+    assert "memset" not in sub and "xaction.src" not in sub
 
 
 def test_tfm_holds_a_device_reference():

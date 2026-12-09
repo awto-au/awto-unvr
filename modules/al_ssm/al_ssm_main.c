@@ -85,8 +85,7 @@ static void al_ssm_dev_put(struct al_ssm_dev *dev)
 	kref_put(&dev->ref, al_ssm_dev_release);
 }
 
-static void al_ssm_poll_completions(struct work_struct *work);
-static void al_ssm_schedule_poll(struct al_ssm_dev *dev, unsigned long delay);
+static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer);
 
 /* ── DMA mapping (no allocation in the request path) ──────────────────── */
 
@@ -240,6 +239,21 @@ static int al_ssm_prepare(struct al_ssm_reqctx *rctx, struct al_ssm_ctx *ctx,
 		goto err;
 	}
 	rctx->hw_mapped = true;
+
+	/* Everything the HAL needs, so the locked section only writes descriptors. */
+	memset(&rctx->xaction, 0, sizeof(rctx->xaction));
+	rctx->xaction.dir = rctx->dir;
+	rctx->xaction.flags = AL_SSM_INTERRUPT;
+	rctx->xaction.src.bufs = rctx->src_bufs;
+	rctx->xaction.src.num = rctx->src_num;
+	rctx->xaction.src_size = rctx->nbytes;
+	rctx->xaction.dst.bufs = rctx->dst_bufs;
+	rctx->xaction.dst.num = rctx->dst_num;
+	rctx->xaction.sa_indx = 0;
+	rctx->xaction.sa_in.addr = rctx->hw_dma + offsetof(struct al_ssm_hwbuf, sa);
+	rctx->xaction.sa_in.len = sizeof(rctx->hw.sa);
+	rctx->xaction.enc_iv_in.addr = rctx->hw_dma + offsetof(struct al_ssm_hwbuf, iv);
+	rctx->xaction.enc_iv_in.len = AES_BLOCK_SIZE;
 	return 0;
 
 err:
@@ -259,9 +273,15 @@ err:
  * finishes; otherwise the poll worker completes it asynchronously.
  * ──────────────────────────────────────────────────────────────────── */
 
-static unsigned int inline_poll_us = 500;
+/* A lone request spins for its own result; 50 us = 5x the <10 us 4 KiB engine time. */
+static unsigned int inline_poll_us = 50;
 module_param(inline_poll_us, uint, 0644);
-MODULE_PARM_DESC(inline_poll_us, "Max spin-poll time per request before handing to the worker (us)");
+MODULE_PARM_DESC(inline_poll_us, "Max spin-poll time for a lone request before handing it to the poll timer (us)");
+
+/* Poll period while work is outstanding: about one 512 B request's engine latency. */
+static unsigned int poll_us = 20;
+module_param(poll_us, uint, 0644);
+MODULE_PARM_DESC(poll_us, "Completion poll period while requests are outstanding (us)");
 
 /* One hardware completion consumed: counters + stall clock. Caller holds
  * chan->lock. */
@@ -300,36 +320,24 @@ static int al_ssm_hw_submit_locked(struct al_ssm_dev *dev,
 				   struct al_ssm_reqctx *rctx)
 {
 	struct al_ssm_chan *chan = &dev->channel;
-	struct al_crypto_transaction xaction;
+	u64 t0;
 	int rc;
 
 	if (chan->pending_count >= AL_SSM_MAX_IN_FLIGHT)
 		return -ENOSPC;
 
-	memset(&xaction, 0, sizeof(xaction));
-	xaction.dir = rctx->dir;
-	xaction.flags = AL_SSM_INTERRUPT;
-	xaction.src.bufs = rctx->src_bufs;
-	xaction.src.num = rctx->src_num;
-	xaction.src_size = rctx->nbytes;
-	xaction.dst.bufs = rctx->dst_bufs;
-	xaction.dst.num = rctx->dst_num;
-	xaction.sa_indx = 0;
-	xaction.sa_in.addr = rctx->hw_dma + offsetof(struct al_ssm_hwbuf, sa);
-	xaction.sa_in.len = sizeof(rctx->hw.sa);
-	xaction.enc_iv_in.addr = rctx->hw_dma + offsetof(struct al_ssm_hwbuf, iv);
-	xaction.enc_iv_in.len = AES_BLOCK_SIZE;
-
-	rc = al_crypto_dma_prepare(&dev->ssm_dma, 0, &xaction);
+	t0 = ktime_get_ns();
+	rc = al_crypto_dma_prepare(&dev->ssm_dma, 0, &rctx->xaction);
 	if (rc)
 		return -ENOSPC;
 
-	rc = al_crypto_dma_action(&dev->ssm_dma, 0, xaction.tx_descs_count);
+	rc = al_crypto_dma_action(&dev->ssm_dma, 0, rctx->xaction.tx_descs_count);
 	if (rc) {
 		atomic64_inc(&dev->stat_errors);
 		al_ssm_fault(dev, AL_SSM_FAULT_SUBMIT);
 		return rc;
 	}
+	atomic64_add(ktime_get_ns() - t0, &dev->stat_submit_ns);
 	atomic64_inc(&dev->stat_submitted);
 
 	/* Completions are FIFO: pending order is ring order. */
@@ -475,32 +483,31 @@ static void al_ssm_run_done(struct list_head *done)
 	local_bh_enable();
 }
 
-/* Reap + refill + complete. Returns the number of completions reaped. */
-static int al_ssm_service(struct al_ssm_dev *dev)
+/* poll_timer is armed whenever work is outstanding; arming is idempotent. */
+static void al_ssm_arm_poll_locked(struct al_ssm_dev *dev)
 {
 	struct al_ssm_chan *chan = &dev->channel;
-	LIST_HEAD(done);
-	unsigned long flags;
-	int reaped;
 
-	spin_lock_irqsave(&chan->lock, flags);
-	reaped = al_ssm_service_locked(dev, &done);
-	spin_unlock_irqrestore(&chan->lock, flags);
-
-	al_ssm_run_done(&done);
-	return reaped;
+	if (chan->poll_armed || chan->stopping)
+		return;
+	chan->poll_armed = true;
+	hrtimer_start(&dev->poll_timer, ns_to_ktime((u64)poll_us * NSEC_PER_USEC),
+		      HRTIMER_MODE_REL_SOFT);
 }
 
 /**
- * al_ssm_submit_and_poll - submit one request, try to finish it inline
+ * al_ssm_submit_and_poll - submit one request; spin for it only if it is alone
  *
  * Returns:
  *   0            - completed synchronously, output already in req->dst
  *  -EIO          - hardware completion error (synchronous)
- *  -EINPROGRESS  - accepted; the worker completes it through the callback
+ *  -EINPROGRESS  - accepted; a reaper completes it through the callback
  *  -EBUSY        - queued behind a full ring, MAY_BACKLOG request
  *  -ENOSPC       - queue full, request not backlog-capable; not accepted
  *  -ESHUTDOWN    - removed; not accepted
+ *
+ * Once rctx is on chan->pending any reaper may complete (and the caller free)
+ * the request: only the inline waiter, which owns the result, touches it.
  */
 static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 {
@@ -509,6 +516,7 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 	LIST_HEAD(done);
 	unsigned long flags;
 	ktime_t deadline;
+	u64 spin_start;
 	int rc;
 
 	spin_lock_irqsave(&chan->lock, flags);
@@ -518,6 +526,9 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 		spin_unlock_irqrestore(&chan->lock, flags);
 		return -ESHUTDOWN;
 	}
+
+	/* Finished requests free their slot first and decide "am I alone". */
+	al_ssm_service_locked(dev, &done);
 
 	/*
 	 * The ring-full decision and the backlog insert are ONE critical
@@ -530,22 +541,34 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 		rc = crypto_enqueue_request(&chan->backlog, &rctx->req->base);
 		/* Older requests may be waiting while the ring has room again. */
 		al_ssm_fill_locked(dev, &done);
+		/* -EINPROGRESS / -EBUSY: queued, the timer drains it. -ENOSPC: full. */
+		if (rc != -ENOSPC)
+			al_ssm_arm_poll_locked(dev);
 		spin_unlock_irqrestore(&chan->lock, flags);
 		al_ssm_run_done(&done);
-		/* -EINPROGRESS / -EBUSY: queued, worker drains it. -ENOSPC: full. */
-		if (rc != -ENOSPC)
-			al_ssm_schedule_poll(dev, 0);
 		return rc;
 	}
 	if (rc) {
 		spin_unlock_irqrestore(&chan->lock, flags);
+		al_ssm_run_done(&done);
 		return rc;
+	}
+
+	if (chan->pending_count > 1 || !inline_poll_us) {
+		/* Others in flight: their completions are this CPU's to reap later. */
+		atomic64_inc(&dev->stat_async);
+		al_ssm_arm_poll_locked(dev);
+		spin_unlock_irqrestore(&chan->lock, flags);
+		al_ssm_run_done(&done);
+		return -EINPROGRESS;
 	}
 
 	rctx->inline_wait = true;
 	rctx->finished = false;
 	spin_unlock_irqrestore(&chan->lock, flags);
+	al_ssm_run_done(&done);
 
+	spin_start = ktime_get_ns();
 	deadline = ktime_add_us(ktime_get(), inline_poll_us);
 	for (;;) {
 		spin_lock_irqsave(&chan->lock, flags);
@@ -555,12 +578,17 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 			/* Hand over: from here a reaper completes it by callback. */
 			rctx->inline_wait = false;
 			rc = rctx->finished ? rctx->status : -EINPROGRESS;
-			spin_unlock_irqrestore(&chan->lock, flags);
-			al_ssm_run_done(&done);
-			/* Nothing else arms the worker for a request that
+			/* Nothing else arms the timer for a request that
 			 * outlived the inline window: it would never complete. */
-			if (rc == -EINPROGRESS)
-				al_ssm_schedule_poll(dev, 0);
+			if (rc == -EINPROGRESS) {
+				atomic64_inc(&dev->stat_async);
+				al_ssm_arm_poll_locked(dev);
+			} else {
+				atomic64_inc(&dev->stat_inline_done);
+			}
+			spin_unlock_irqrestore(&chan->lock, flags);
+			atomic64_add(ktime_get_ns() - spin_start, &dev->stat_spin_ns);
+			al_ssm_run_done(&done);
 			return rc;
 		}
 		spin_unlock_irqrestore(&chan->lock, flags);
@@ -571,23 +599,31 @@ static int al_ssm_submit_and_poll(struct al_ssm_reqctx *rctx)
 
 /* ── Completion polling ───────────────────────────────────────────────── */
 
-static void al_ssm_poll_completions(struct work_struct *work)
+/* Soft hrtimer: BH context, microsecond period (a delayed work is >= 1 jiffy). */
+static enum hrtimer_restart al_ssm_poll_timer(struct hrtimer *timer)
 {
-	struct delayed_work *dw = to_delayed_work(work);
-	struct al_ssm_dev *dev = container_of(dw, struct al_ssm_dev, poll_work);
+	struct al_ssm_dev *dev = container_of(timer, struct al_ssm_dev, poll_timer);
 	struct al_ssm_chan *chan = &dev->channel;
+	LIST_HEAD(done);
 	unsigned long flags;
-	int completed;
-	int pending, backlog;
+	int completed, pending, backlog;
+	bool again;
 
 	atomic64_inc(&dev->stat_poll_cycles);
 
-	completed = al_ssm_service(dev);
-
 	spin_lock_irqsave(&chan->lock, flags);
+	chan->poll_armed = false;
+	completed = al_ssm_service_locked(dev, &done);
 	pending = chan->pending_count;
 	backlog = crypto_queue_len(&chan->backlog);
+	again = !chan->stopping && pending + backlog > 0;
+	if (again) {
+		chan->poll_armed = true;
+		hrtimer_forward_now(timer, ns_to_ktime((u64)poll_us * NSEC_PER_USEC));
+	}
 	spin_unlock_irqrestore(&chan->lock, flags);
+
+	al_ssm_run_done(&done);
 
 	/*
 	 * #182 signature: work outstanding (on the ring, or queued) with no
@@ -604,26 +640,10 @@ static void al_ssm_poll_completions(struct work_struct *work)
 		al_ssm_fault(dev, AL_SSM_FAULT_STALL);
 	}
 
-	dev_dbg(dev->dev, "poll_work: completed=%d pending=%d backlog=%d\n",
+	dev_dbg(dev->dev, "poll: completed=%d pending=%d backlog=%d\n",
 		completed, pending, backlog);
 
-	/* Idle: stop polling; the next submit re-arms it. */
-	if (pending + backlog > 0)
-		al_ssm_schedule_poll(dev, completed > 0 ? 0 :
-				     usecs_to_jiffies(AL_SSM_POLL_INTERVAL_US));
-}
-
-/* dev->wq is destroyed by remove after it sets chan->stopping under
- * chan->lock; arming the work under that lock never touches a dead wq. */
-static void al_ssm_schedule_poll(struct al_ssm_dev *dev, unsigned long delay)
-{
-	struct al_ssm_chan *chan = &dev->channel;
-	unsigned long flags;
-
-	spin_lock_irqsave(&chan->lock, flags);
-	if (!chan->stopping)
-		mod_delayed_work(dev->wq, &dev->poll_work, delay);
-	spin_unlock_irqrestore(&chan->lock, flags);
+	return again ? HRTIMER_RESTART : HRTIMER_NORESTART;
 }
 
 /* ── Async crypto entry ───────────────────────────────────────────────── */
@@ -1040,13 +1060,12 @@ static int al_ssm_pci_probe(struct pci_dev *pdev, const struct pci_device_id *en
 		al_crypto_xts_cfg_set(&dev->ssm_dma, dev->unit_info.crypto_regs_base, &xts_cfg_no_swap);
 	}
 
-	dev->wq = alloc_workqueue("al_ssm_wq", WQ_HIGHPRI | WQ_UNBOUND, 0);
-	if (!dev->wq) { rc = -ENOMEM; goto err_free_channel; }
-	INIT_DELAYED_WORK(&dev->poll_work, al_ssm_poll_completions);
+	hrtimer_setup(&dev->poll_timer, al_ssm_poll_timer, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL_SOFT);
 
 	rc = al_ssm_devlink_init(dev);
 	if (rc)
-		goto err_destroy_wq;
+		goto err_free_channel;
 
 	pci_set_drvdata(pdev, dev);
 	spin_lock(&g_ssm_lock);
@@ -1069,8 +1088,6 @@ err_devlink:
 	g_ssm_dev = NULL;
 	spin_unlock(&g_ssm_lock);
 	al_ssm_devlink_fini(dev);
-err_destroy_wq:
-	destroy_workqueue(dev->wq);
 err_free_channel:
 	al_ssm_free_channel(dev);
 err_dma_disable:
@@ -1162,9 +1179,8 @@ static void al_ssm_pci_remove(struct pci_dev *pdev)
 	chan->stopping = true;
 	spin_unlock_irqrestore(&chan->lock, flags);
 
-	/* disable, not cancel: the worker re-arms itself. */
-	disable_delayed_work_sync(&dev->poll_work);
-	destroy_workqueue(dev->wq);
+	/* stopping is set: the callback cannot re-arm, and nobody arms it. */
+	hrtimer_cancel(&dev->poll_timer);
 	/* After this no fault can still be in flight to a live reporter. */
 	al_ssm_devlink_fini(dev);
 
