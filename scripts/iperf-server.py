@@ -52,7 +52,7 @@ PORT = 5701
 
 UNIT_TEXT = f"""[Unit]
 Description=iperf3 server for awto-unvr throughput tests (woomera)
-Documentation=https://github.com/awtoau/awto-unvr/issues/241
+Documentation=https://github.com/awto-au/awto-unvr/issues/241
 After=network-online.target
 
 [Service]

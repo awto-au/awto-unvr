@@ -5,4 +5,4 @@
   no per-issue numbering archive (that is duplicate info).
 - Unique analysis/findings live in `docs/` (e.g. `ddr-config-reverse.md`,
   `unvr-access-research.md`), never here.
-- Live issues: `gh issue list --repo awtoau/awto-unvr --state all`.
+- Live issues: `gh issue list --repo awto-au/awto-unvr --state all`.

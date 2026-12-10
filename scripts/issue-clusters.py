@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 LOG = REPO / "tmp/logs/issue-clusters.log"
 DOC = REPO / "docs/issue-clusters.md"
-GH_REPO = "awtoau/awto-unvr"
+GH_REPO = "awto-au/awto-unvr"
 MARK = "<!-- issue-clusters -->"
 MARK_DUP = "<!-- issue-clusters-dup -->"
 MARK_UMB = "<!-- issue-clusters-umbrellas -->"

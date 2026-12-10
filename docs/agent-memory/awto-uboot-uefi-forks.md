@@ -12,8 +12,8 @@ Two public repos, both real forks with full upstream history so a rebase onto a 
 
 | repo | checkout | base | branch |
 |---|---|---|---|
-| github.com/awtoau/awto-uboot | `/mnt/2tb/git/github.com/awto-au/awto-uboot` | u-boot **v2026.10-rc3** (user chose the rc) | `main`, remote `upstream` = u-boot/u-boot |
-| github.com/awtoau/awto-uefi | `/mnt/2tb/git/github.com/awto-au/awto-uefi` | edk2 **edk2-stable202608** = `2970e56` (same pin we build against; no newer tag, edk2 has no rc tags) | `main`, remote `upstream` = tianocore/edk2 |
+| github.com/awto-au/awto-uboot | `/mnt/2tb/git/github.com/awto-au/awto-uboot` | u-boot **v2026.10-rc3** (user chose the rc) | `main`, remote `upstream` = u-boot/u-boot |
+| github.com/awto-au/awto-uefi | `/mnt/2tb/git/github.com/awto-au/awto-uefi` | edk2 **edk2-stable202608** = `2970e56` (same pin we build against; no newer tag, edk2 has no rc tags) | `main`, remote `upstream` = tianocore/edk2 |
 
 - Pushed over HTTPS via `gh auth setup-git` — the SSH key is not registered for this account.
 - edk2 cloned WITHOUT `--recurse-submodules`; the recursive clone was OOM-killed (exit 137).

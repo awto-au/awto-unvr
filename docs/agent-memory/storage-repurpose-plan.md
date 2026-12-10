@@ -19,6 +19,6 @@ Decision (owner, 2026-08-16):
 Constraints / gotchas:
 - SATA showed **link-down + ata5/ata7 PHY errors** at capture — confirm drives present + SMART-healthy before relying on them. Ties to the SFP/ata concerns parked earlier.
 - `/mnt/2tb` host disk is 96% full (~87 GB) — big gathers must land on the work-store drive, not here.
-- Non-binary artifacts already on host + GitHub `awtoau/awto-unvr`.
+- Non-binary artifacts already on host + GitHub `awto-au/awto-unvr`.
 
 Feeds the [[docs-terse-no-history]] roadmap (Phase 1 needs a test root target = the wiped drive).

@@ -8,7 +8,7 @@ CONVENTION (docs/issues/README.md + docs/workflow.md):
 - Drafts 38, 39 are NEW sequential local drafts, NOT yet filed. They do NOT map to
   GH #38/#39 (which are unrelated: chip-docs / EDK2-UEFI).
 
-GH issues: `gh issue list --repo awtoau/awto-unvr --state all --limit 200` -> 66 issues.
+GH issues: `gh issue list --repo awto-au/awto-unvr --state all --limit 200` -> 66 issues.
 
 CLASSIFICATION:
 - 00-21, 31-37 (tracked): documented drafting-history archive, each a distinct topic

@@ -1,8 +1,8 @@
 # blob57 identified — Annapurna 25G SerDes 8051 microcode, NOT boot-critical
 
-Closes the last opaque region of the preboot RE ([#152](https://github.com/awtoau/awto-unvr/issues/152)),
-answers [#246](https://github.com/awtoau/awto-unvr/issues/246), and unblocks
-[#46](https://github.com/awtoau/awto-unvr/issues/46).
+Closes the last opaque region of the preboot RE ([#152](https://github.com/awto-au/awto-unvr/issues/152)),
+answers [#246](https://github.com/awto-au/awto-unvr/issues/246), and unblocks
+[#46](https://github.com/awto-au/awto-unvr/issues/46).
 
 Static analysis only — no device access, no flash writes. Reproduce with
 `scripts/identify-blob57.py`; log `tmp/logs/identify-blob57.log`.
@@ -17,7 +17,7 @@ replacement can omit blob57 entirely.
 - It is loaded **only** by the group-E (25G complex) branch of `al_serdes_init_cores`.
 - This board sets SerDes **group E = `skip`**, so the loader is never reached.
 - The 10G SFP+ is on **HSSP group D @0xfd8c0c00**, a different block with no
-  microcode at all ([#121](https://github.com/awtoau/awto-unvr/issues/121), eac280a).
+  microcode at all ([#121](https://github.com/awto-au/awto-unvr/issues/121), eac280a).
 
 ## Identification — byte-exact
 

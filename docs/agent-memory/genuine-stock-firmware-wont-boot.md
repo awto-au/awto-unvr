@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-29T05:32:36.779Z
 ---
 
-Investigated 2026-08-29 (issue **awtoau/awto-unvr#166**) while trying to verify
+Investigated 2026-08-29 (issue **awto-au/awto-unvr#166**) while trying to verify
 "the vendor source is a working reference" (the assumption behind #23's
 al_dma structural-diff work) by actually booting genuine Ubiquiti stock
 firmware, not just reading its GPL source.

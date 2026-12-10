@@ -1,6 +1,6 @@
 [Unit]
 Description=UNVR fan control - off unless SoC >= 80 C (#44, #361, #373)
-Documentation=https://github.com/awtoau/awto-unvr/issues/373
+Documentation=https://github.com/awto-au/awto-unvr/issues/373
 After=multi-user.target
 
 [Service]

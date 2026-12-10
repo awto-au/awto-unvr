@@ -4,7 +4,7 @@
 
 - All file I/O goes through worker.py in a child dropped to the user's uid/gid/groups (root only),
   so ZFS ACLs and modes decide; this process never touches share files itself.
-- Not in v1: share links, MCP, passkeys, URL downloads, zip, search (design: awtoau/awto-unvr#357).
+- Not in v1: share links, MCP, passkeys, URL downloads, zip, search (design: awto-au/awto-unvr#357).
 """
 
 from __future__ import annotations

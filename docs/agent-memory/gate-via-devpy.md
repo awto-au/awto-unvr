@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-19T23:17:02.312Z
 ---
 
-For **awtoau/awto-unvr**, gate every task through `./dev.py gate` (fmt-check + lint + test) — run it before reporting a task complete, not just when explicitly asked to test.
+For **awto-au/awto-unvr**, gate every task through `./dev.py gate` (fmt-check + lint + test) — run it before reporting a task complete, not just when explicitly asked to test.
 
 **Why:** user directive (2026-08-20): "from now on i want all task to be gate via dev.py." `dev.py` is the repo's canonical entry point (`docs/agents/agent-rules.md` convention) — `describe` gives machine-readable help.
 

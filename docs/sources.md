@@ -462,7 +462,7 @@ reference set:
 other than the 6.12 bcyang/filefly tree (last touched 2026-05) and ours. Codeberg
 is a GitHub mirror plus one commit (UNAS Pro 8). QNAP's `wip-nic` / `old-6.0.6`
 branches are *older* than its default. **Zero GitHub issues or PRs exist on any of
-these topics outside `awtoau/awto-unvr`.**
+these topics outside `awto-au/awto-unvr`.**
 
 Key mechanisms established (details on the issues):
 

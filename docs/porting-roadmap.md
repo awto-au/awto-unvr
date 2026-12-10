@@ -9,7 +9,7 @@ evidence** captured 2026-08-16.
   and the decompiled stock DT [live.dts](hw-reference/20260816-104601/live.dts).
 - Refreshed chip table: [hardware.md](hardware.md).
 - Do NOT restate the finding docs — links below.
-- Issue numbers below are the **live GitHub** set (`awtoau/awto-unvr` #4–#30).
+- Issue numbers below are the **live GitHub** set (`awto-au/awto-unvr` #4–#30).
   Local drafts `docs/issues/NN-*.md` map to live `#(NN+4)` (00→#4 … 21→#25); new
   gap drafts 31–37 → file as #31+.
 

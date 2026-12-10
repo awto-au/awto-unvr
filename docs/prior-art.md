@@ -67,4 +67,4 @@ nothing and strengthens the compliance record, but it is not a dependency.
 `mcp__playwrong__search` returned *"no results parsed — DuckDuckGo may have changed
 its markup"* on one query during this research. Second playwrong gap found today,
 after the missing binary-download tool. Both belong in
-`awtoau/awto-playwrong`; drafts held pending approval (public repo).
+`awto-au/awto-playwrong`; drafts held pending approval (public repo).

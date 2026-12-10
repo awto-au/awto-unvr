@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""File docs/issues/NN-*.md drafts as GitHub issues on awtoau/awto-unvr.
+"""File docs/issues/NN-*.md drafts as GitHub issues on awto-au/awto-unvr.
 
 Draft format: line1 `# <title>`, then a `labels: a, b` line, a `---`, then body.
 Idempotent: skips a draft whose exact title already exists as an issue.
@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _repo import REPO
 
-REPOSLUG = "awtoau/awto-unvr"
+REPOSLUG = "awto-au/awto-unvr"
 ISSUES = REPO / "docs" / "issues"
 LOG = REPO / "tmp" / "logs" / "file-issues.log"
 

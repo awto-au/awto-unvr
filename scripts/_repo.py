@@ -128,7 +128,7 @@ def rel(p: Path | str) -> str:
 # Build identity (#258) - "is the box running what I just built?"
 # --------------------------------------------------------------------------
 # Which git tree's revision answers "what produced this binary", per stage.
-# One table, so #256 (U-Boot rewritten as alu_* in the awtoau/awto-uboot
+# One table, so #256 (U-Boot rewritten as alu_* in the awto-au/awto-uboot
 # fork, HAL shared) is a one-line edit here and nothing else moves:
 #   "uboot": AWTO_UBOOT_SRC / the fork checkout, once it builds from there.
 # Env override per stage, so a build against a non-default tree still
