@@ -38,6 +38,8 @@ LOAD_RUN_CAP_S = 60
 CPU_OK = (1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600, 2700)
 # wait-for-boot own default is 300 s (1.5x slowest observed boot).
 WAIT_CAP_S = 330
+# ssh-woomera on an up box: MAC resolve + one round trip, ~3 s; 15 s also covers a /24 rescan.
+SSH_UP_CAP_S = 15
 
 
 def validate(cfg: str) -> None:
@@ -70,6 +72,13 @@ def dev(*args: str, cap: int = 600) -> int:
     return r.returncode
 
 
+def wait_up() -> int:
+    """wait-for-boot only watches for a NEW login prompt, so it blocks its full cap on a box already up."""
+    if dev("ssh", "--", "true", cap=SSH_UP_CAP_S) == 0:
+        return 0
+    return dev("wait-for-boot", cap=WAIT_CAP_S)
+
+
 def panics_since(offset: int) -> int:
     if not CONSOLE.exists():
         return 0
@@ -84,7 +93,7 @@ def console_pos() -> int:
 
 def set_config(cfg: str) -> bool:
     """cfg = cpu/ddr[/l2] e.g. 2000/2133/5,5; cpu 1700 and ddr 1866 mean stock."""
-    dev("wait-for-boot", cap=WAIT_CAP_S)
+    wait_up()
     cpu, ddr, *l2 = cfg.split("/")
     cpu_args = ["stock"] if cpu == "1700" else [cpu]
     if l2:
@@ -103,7 +112,7 @@ def run_config(cfg: str, cycles: int, load_min: int) -> dict:
     if not ok:
         log("set_config failed, retrying once")
         ok = set_config(cfg)
-    dev("wait-for-boot", cap=WAIT_CAP_S)
+    wait_up()
     verified = ok and applied(cfg, pos)
     pos = console_pos()  # panics of the previous boot are not this config's
     if not verified:
@@ -128,7 +137,7 @@ def run_config(cfg: str, cycles: int, load_min: int) -> dict:
         )
         if rc != 0:  # box down (panic): wait for it instead of spinning
             failed += 1
-            if dev("wait-for-boot", cap=WAIT_CAP_S) != 0:
+            if wait_up() != 0:
                 break
     res = {
         "config": cfg,
