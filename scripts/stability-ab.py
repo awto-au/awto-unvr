@@ -163,7 +163,14 @@ def load_phase(
                 log(f"{faults} load runs in a row failed without a panic - aborting")
                 break
         panics_seen = panics_since(pos)
-        if wait_up() != 0:
+        while (
+            wait_up() != 0
+        ):  # a switch flap leaves an up box unreachable; wait_up is ~5 min
+            faults += 1
+            if faults >= MAX_FAULTS:
+                break
+        if faults >= MAX_FAULTS:
+            log(f"box unreachable through {faults} waits - aborting")
             break
     res = {
         "config": cfg,

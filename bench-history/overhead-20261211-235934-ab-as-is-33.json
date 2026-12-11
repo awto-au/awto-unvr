@@ -1,0 +1,169 @@
+{
+ "name": "ab-as-is-33",
+ "loads": [
+  "net-rx4",
+  "hdd",
+  "usb"
+ ],
+ "knobs": [],
+ "secs": 15,
+ "stamp": "20261211-235934",
+ "diff": {
+  "dt_s": 15.87,
+  "bg_noise_pct_of_400": 0.9,
+  "busy_pct": {
+   "cpu": 35.1,
+   "cpu0": 27.2,
+   "cpu1": 38.4,
+   "cpu2": 43.1,
+   "cpu3": 31.7
+  },
+  "busy_of_400": 140.4,
+  "split_pct": {
+   "user": 1.0,
+   "nice": 0.2,
+   "sys": 17.0,
+   "idle": 0.8,
+   "iowait": 64.1,
+   "irq": 4.1,
+   "softirq": 12.7,
+   "steal": 0.0
+  },
+  "ctxt_s": 36138,
+  "irq_s_per_cpu": [
+   2277,
+   15547,
+   11175,
+   6598
+  ],
+  "irq_s_total": 35597,
+  "irq_top": {
+   "63 ALPINE-PCI-MSIX-0000:00:02.0 8 Edge al-eth-tx-comp-1@pci:0000:00:02.0": [
+    0,
+    8923,
+    0,
+    0
+   ],
+   "60 ALPINE-PCI-MSIX-0000:00:02.0 5 Edge al-eth-rx-comp-2@pci:0000:00:02.0": [
+    0,
+    0,
+    7794,
+    0
+   ],
+   "11 GICv3 30 Level arch_timer": [
+    1067,
+    1045,
+    1050,
+    1048
+   ],
+   "61 ALPINE-PCI-MSIX-0000:00:02.0 6 Edge al-eth-rx-comp-3@pci:0000:00:02.0": [
+    0,
+    0,
+    0,
+    3230
+   ],
+   "59 ALPINE-PCI-MSIX-0000:00:02.0 4 Edge al-eth-rx-comp-1@pci:0000:00:02.0": [
+    0,
+    3212,
+    0,
+    0
+   ],
+   "25 ALPINE-PCI-MSIX-0001:01:00.0 0 Edge xhci_hcd": [
+    0,
+    2367,
+    0,
+    0
+   ],
+   "65 ALPINE-PCI-MSIX-0000:00:02.0 10 Edge al-eth-tx-comp-3@pci:0000:00:02.0": [
+    0,
+    0,
+    0,
+    2320
+   ],
+   "64 ALPINE-PCI-MSIX-0000:00:02.0 9 Edge al-eth-tx-comp-2@pci:0000:00:02.0": [
+    0,
+    0,
+    2186,
+    0
+   ],
+   "62 ALPINE-PCI-MSIX-0000:00:02.0 7 Edge al-eth-tx-comp-0@pci:0000:00:02.0": [
+    921,
+    0,
+    0,
+    0
+   ],
+   "41 ALPINE-PCI-MSIX-0000:00:09.0 3 Edge ahci-al": [
+    145,
+    0,
+    0,
+    0
+   ],
+   "43 ALPINE-PCI-MSIX-0000:00:09.0 5 Edge ahci-al": [
+    0,
+    0,
+    145,
+    0
+   ],
+   "15 GICv3 53 Level fd880000.i2c": [
+    137,
+    0,
+    0,
+    0
+   ]
+  },
+  "softirq_s_per_cpu": {
+   "TIMER": [
+    283,
+    235,
+    203,
+    225
+   ],
+   "NET_RX": [
+    938,
+    11783,
+    9470,
+    5107
+   ],
+   "BLOCK": [
+    145,
+    877,
+    145,
+    0
+   ],
+   "TASKLET": [
+    9,
+    2206,
+    0,
+    0
+   ],
+   "SCHED": [
+    218,
+    229,
+    233,
+    231
+   ],
+   "RCU": [
+    806,
+    596,
+    538,
+    681
+   ]
+  },
+  "net_rx_MBps": 433.1,
+  "net_tx_MBps": 1.4,
+  "disk_MBps": {
+   "sda": 362.5,
+   "sda2": 1.2,
+   "sdb": 155.9,
+   "sdc": 153.0
+  }
+ },
+ "total_MBps": 1107.1,
+ "cpu_s_per_GB": 1.26,
+ "iperf": {
+  "net-rx4": {
+   "Mbps": 3343,
+   "retr": 0
+  }
+ }
+}
