@@ -205,7 +205,7 @@ def knob_cmds(name: str, val: str) -> list[tuple[str, str, str]]:
                 f"echo {{v}} > /sys/block/{d}/queue/{a}",
                 v,
             )
-            for d in ("sda", "sdd", "sdf", "sdg")
+            for d in box("ls /sys/block | grep '^sd'").split()
         ]
     if name == "mtu-box":
         return [
