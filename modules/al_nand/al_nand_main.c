@@ -173,6 +173,9 @@ struct al_nand_data {
 	 * only when the DEVICE is ready - see al_nand_wait_cmd_fifo_empty(). */
 	bool array_busy;
 
+	/* Last CMD opcode, named in a WAITRDY expiry. */
+	u8 last_cmd;
+
 	/* Fault injection, debugfs (#292). See al_nand_inject_timeout(). */
 	atomic_t inject_irq_timeout;
 	bool inject_any;
@@ -450,6 +453,9 @@ static int al_nand_cmd(struct al_nand_data *nand, bool is_cmd, u8 byte)
 	dev_dbg(nand->dev, "exec_op: %s 0x%02x\n", is_cmd ? "CMD" : "ADDR",
 		byte);
 
+	if (is_cmd)
+		nand->last_cmd = byte;
+
 	/* ERASE2 and PAGEPROG start the array operation; cleared by WAITRDY. */
 	if (is_cmd && (byte == NAND_CMD_ERASE2 || byte == NAND_CMD_PAGEPROG))
 		nand->array_busy = true;
@@ -510,8 +516,9 @@ static int al_nand_waitrdy(struct al_nand_data *nand, unsigned int timeout_ms)
 	if (al_nand_dev_is_ready(&nand->nand_obj))
 		return 0;
 
-	dev_err(nand->dev, "WAITRDY: device not ready after %u ms (elapsed %u ms)\n",
-		timeout_ms, jiffies_to_msecs(jiffies - start));
+	dev_err(nand->dev,
+		"WAITRDY after CMD 0x%02x: device not ready after %u ms (elapsed %u ms)\n",
+		nand->last_cmd, timeout_ms, jiffies_to_msecs(jiffies - start));
 
 	return -ETIMEDOUT;
 }
