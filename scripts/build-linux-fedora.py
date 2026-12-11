@@ -586,7 +586,9 @@ def configure():
     # #373: SATA drive temps via hwmon (needs HWMON+ATA+SCSI, all already on).
     run([cfg, "--file", os.path.join(KOUT, ".config"), "--module", "SENSORS_DRIVETEMP"])
     # #410: awto-uboot hands over a running SP805; =y so it is fed from early boot, not from udev.
-    run([cfg, "--file", os.path.join(KOUT, ".config"), "--enable", "ARM_SP805_WATCHDOG"])
+    run(
+        [cfg, "--file", os.path.join(KOUT, ".config"), "--enable", "ARM_SP805_WATCHDOG"]
+    )
     # #384: USB devices on the hub (BT dongles, ANT+ stick, USB serial/ACM) had no driver.
     run(
         [cfg, "--file", os.path.join(KOUT, ".config")]
