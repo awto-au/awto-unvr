@@ -392,20 +392,33 @@ def fio_cmd(devs: list[str], secs: int) -> str:
     return f"fio --output-format=terse {jobs} > /dev/shm/fio.out 2>&1"
 
 
-def guard() -> None:
+def guard(allow: list[str]) -> None:
     out = box(
         "ss -tn state established '( sport = :2049 or sport = :445 )' | tail -n +2"
     )
     busy = box("cut -d' ' -f1-3 /proc/loadavg")
-    if out.strip():
+    # --allow-client: stability loads, where extra client traffic is just more load
+    left = [ln for ln in out.splitlines() if not any(f" {ip}:" in ln for ip in allow)]
+    if out.strip() and not left:
+        log.info(
+            "guard WARN: allowed clients active, numbers include their traffic:\n%s",
+            out,
+        )
+        return
+    if left:
         raise SystemExit(f"STOP: active NFS/SMB clients:\n{out}")
     log.info("guard ok: no NFS/SMB clients, loadavg %s", busy.strip())
 
 
 def run_once(
-    name: str, loads: list[str], secs: int, perf: bool, knobs: list[str]
+    name: str,
+    loads: list[str],
+    secs: int,
+    perf: bool,
+    knobs: list[str],
+    allow: list[str] | None = None,
 ) -> dict:
-    guard()
+    guard(allow or [])
     disks = resolve_disks()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     k = Knobs(knobs)
@@ -544,6 +557,12 @@ def main() -> None:
     r.add_argument("--knob", action="append", default=[])
     r.add_argument("--secs", type=int, default=15)
     r.add_argument("--perf", action="store_true")
+    r.add_argument(
+        "--allow-client",
+        action="append",
+        default=[],
+        help="client IP whose NFS/SMB session doesn't stop the run",
+    )
     sub.add_parser("knobs")
     m = sub.add_parser(
         "median",
@@ -600,7 +619,7 @@ def main() -> None:
         print("\n".join(KNOB_NAMES))
         return
     loads = [] if a.loads == "idle" else a.loads.split(",")
-    show(run_once(a.name, loads, a.secs, a.perf, a.knob))
+    show(run_once(a.name, loads, a.secs, a.perf, a.knob, a.allow_client))
 
 
 if __name__ == "__main__":
