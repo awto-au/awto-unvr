@@ -34,12 +34,17 @@ DEBUG_ARGS = (
     "ftrace_dump_on_oops=orig_cpu trace_buf_size=160k "
     "trace_event=irq:*,ipi:*,timer:*,sched:sched_switch,cpuhp:* loglevel=7"
 )
-SSH_T = 60  # one ssh round trip / scp of 20 MB over 1 GbE: expected under 10 s, 6x margin
+SSH_T = (
+    60  # one ssh round trip / scp of 20 MB over 1 GbE: expected under 10 s, 6x margin
+)
 
 
 def ssh(ip: str, cmd: str) -> str:
     r = subprocess.run(
-        ["ssh", *_box.SSH_OPTS_BATCH, f"root@{ip}", cmd], capture_output=True, text=True, timeout=SSH_T
+        ["ssh", *_box.SSH_OPTS_BATCH, f"root@{ip}", cmd],
+        capture_output=True,
+        text=True,
+        timeout=SSH_T,
     )
     if r.returncode:
         sys.exit(f"ssh failed rc={r.returncode}: {cmd}\n{r.stderr}")
@@ -53,17 +58,30 @@ def main() -> int:
     a = ap.parse_args()
     ip = _box.require()
     if a.what == "status":
-        print(ssh(ip, f"sha256sum {PROF}/uImage {BAK}/uImage /boot/uImage 2>&1; cat {PROF}/uEnv.txt; uname -r"))
+        print(
+            ssh(
+                ip,
+                f"sha256sum {PROF}/uImage {BAK}/uImage /boot/uImage 2>&1; cat {PROF}/uEnv.txt; uname -r",
+            )
+        )
         return 0
     if a.what == "restore":
-        print(ssh(ip, f"test -f {BAK}/uImage && cp {BAK}/* {PROF}/ && sync && sha256sum {PROF}/uImage {BAK}/uImage"))
+        print(
+            ssh(
+                ip,
+                f"test -f {BAK}/uImage && cp {BAK}/* {PROF}/ && sync && sha256sum {PROF}/uImage {BAK}/uImage",
+            )
+        )
         return 0
     from _fedora_deploy import KVER, TFTP_DIMG, TFTP_KIMG
 
     for p in (TFTP_KIMG, TFTP_DIMG):
         if not p.exists():
             sys.exit(f"missing {p}: run ./dev.py publish-fedora --kernel kasan")
-    out = ssh(ip, f"test -d {BAK} || cp -a {PROF} {BAK}; cat {PROF}/uEnv.txt.orig 2>/dev/null; cat {BAK}/uEnv.txt")
+    out = ssh(
+        ip,
+        f"test -d {BAK} || cp -a {PROF} {BAK}; cat {PROF}/uEnv.txt.orig 2>/dev/null; cat {BAK}/uEnv.txt",
+    )
     base = [l for l in out.splitlines() if l.startswith("bootargs_alt=")][-1]
     args = base.split("=", 1)[1]
     args = f"{args} {DEBUG_ARGS} {a.cmdline_extra}".strip()
@@ -74,7 +92,9 @@ def main() -> int:
     tmp.write_text(f"bootargs_alt={args}\n")
     for src, dst in ((TFTP_KIMG, "uImage"), (TFTP_DIMG, "unvr.dtb"), (tmp, "uEnv.txt")):
         subprocess.run(
-            ["scp", "-q", *_box.SSH_OPTS_BATCH, str(src), f"root@{ip}:{PROF}/{dst}"], check=True, timeout=SSH_T
+            ["scp", "-q", *_box.SSH_OPTS_BATCH, str(src), f"root@{ip}:{PROF}/{dst}"],
+            check=True,
+            timeout=SSH_T,
         )
     print(ssh(ip, f"sync; sha256sum {PROF}/uImage; cat {PROF}/uEnv.txt"))
     log(f"installed {KVER} into {PROF}; perf kept in {BAK}")

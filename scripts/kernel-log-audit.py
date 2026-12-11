@@ -11,7 +11,9 @@ import os
 import re
 import sys
 
-REPO = os.environ.get("UNVR_REPO") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.environ.get("UNVR_REPO") or os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)
 LOG = os.path.join(REPO, "tmp", "logs", "kernel-log-audit.log")
 
 PATTERNS = {
@@ -42,7 +44,9 @@ PATTERNS = {
 
 
 def main():
-    files = sys.argv[1:] or sorted(glob.glob(os.path.join(REPO, "tmp/logs/unvr-console.log*")))
+    files = sys.argv[1:] or sorted(
+        glob.glob(os.path.join(REPO, "tmp/logs/unvr-console.log*"))
+    )
     counts = collections.Counter()
     first = {}
     rx = {k: re.compile(v) for k, v in PATTERNS.items()}
@@ -52,7 +56,9 @@ def main():
                 for k, r in rx.items():
                     if r.search(line):
                         counts[k] += 1
-                        first.setdefault(k, f"{os.path.basename(f)}:{i}: {line.strip()[:140]}")
+                        first.setdefault(
+                            k, f"{os.path.basename(f)}:{i}: {line.strip()[:140]}"
+                        )
     out = [f"files: {', '.join(os.path.basename(f) for f in files)}"]
     for k in PATTERNS:
         out.append(f"{counts[k]:6d}  {k:22s} {first.get(k, '')}")

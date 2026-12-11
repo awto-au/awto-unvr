@@ -18,7 +18,9 @@ import re
 import subprocess
 import sys
 
-REPO = os.environ.get("UNVR_REPO") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.environ.get("UNVR_REPO") or os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)
 LOG = os.path.join(REPO, "tmp", "logs", "414-irq-audit.log")
 
 
@@ -45,17 +47,27 @@ def remote():
     out["cpuidle"] = {}
     for st in sorted(glob.glob("/sys/devices/system/cpu/cpu*/cpuidle/state*")):
         out["cpuidle"][st.split("devices/system/cpu/")[1]] = {
-            k: (rd(f"{st}/{k}") or "").strip() for k in ("name", "usage", "time", "disable", "latency", "residency")
+            k: (rd(f"{st}/{k}") or "").strip()
+            for k in ("name", "usage", "time", "disable", "latency", "residency")
         }
-    out["cpuidle_driver"] = (rd("/sys/devices/system/cpu/cpuidle/current_driver") or "").strip()
-    out["cpuidle_gov"] = (rd("/sys/devices/system/cpu/cpuidle/current_governor") or "").strip()
-    out["edac"] = {p.split("edac/")[1]: (rd(p) or "").strip() for p in glob.glob("/sys/devices/system/edac/mc/mc*/*_count")}
+    out["cpuidle_driver"] = (
+        rd("/sys/devices/system/cpu/cpuidle/current_driver") or ""
+    ).strip()
+    out["cpuidle_gov"] = (
+        rd("/sys/devices/system/cpu/cpuidle/current_governor") or ""
+    ).strip()
+    out["edac"] = {
+        p.split("edac/")[1]: (rd(p) or "").strip()
+        for p in glob.glob("/sys/devices/system/edac/mc/mc*/*_count")
+    }
     # IRQ debugfs
     irqs = {}
     for p in glob.glob("/sys/kernel/debug/irq/irqs/*"):
         irqs[os.path.basename(p)] = rd(p)
     out["irq_debugfs"] = irqs
-    out["domains"] = {os.path.basename(p): rd(p) for p in glob.glob("/sys/kernel/debug/irq/domains/*")}
+    out["domains"] = {
+        os.path.basename(p): rd(p) for p in glob.glob("/sys/kernel/debug/irq/domains/*")
+    }
     # irq affinity / spurious counters
     aff = {}
     for d in glob.glob("/proc/irq/*"):
@@ -73,15 +85,27 @@ def remote():
     bound = {}
     for bus in ("platform", "amba", "pci"):
         for dev in glob.glob(f"/sys/bus/{bus}/devices/*"):
-            of = os.path.realpath(f"{dev}/of_node") if os.path.exists(f"{dev}/of_node") else None
-            drv = os.path.basename(os.path.realpath(f"{dev}/driver")) if os.path.exists(f"{dev}/driver") else None
+            of = (
+                os.path.realpath(f"{dev}/of_node")
+                if os.path.exists(f"{dev}/of_node")
+                else None
+            )
+            drv = (
+                os.path.basename(os.path.realpath(f"{dev}/driver"))
+                if os.path.exists(f"{dev}/driver")
+                else None
+            )
             if of:
                 bound[of] = (os.path.basename(dev), drv)
     nodes = []
     for root, dirs, files in os.walk(base):
         if "interrupts" in files or "interrupts-extended" in files:
             try:
-                ints = be32s(open(f"{root}/interrupts", "rb").read()) if "interrupts" in files else None
+                ints = (
+                    be32s(open(f"{root}/interrupts", "rb").read())
+                    if "interrupts" in files
+                    else None
+                )
             except OSError:
                 ints = None
             st = (rd(f"{root}/status") or "okay").strip("\0\n ")
@@ -93,14 +117,24 @@ def remote():
                     "ints": ints,
                     "dev": bound.get(real, (None, None))[0],
                     "driver": bound.get(real, (None, None))[1],
-                    "compat": (rd(f"{root}/compatible") or "").replace("\0", ",").strip(","),
+                    "compat": (rd(f"{root}/compatible") or "")
+                    .replace("\0", ",")
+                    .strip(","),
                 }
             )
     out["dt"] = nodes
-    dm = subprocess.run(["dmesg", "-T", "--level=err,warn,crit,alert,emerg"], capture_output=True, text=True).stdout
+    dm = subprocess.run(
+        ["dmesg", "-T", "--level=err,warn,crit,alert,emerg"],
+        capture_output=True,
+        text=True,
+    ).stdout
     out["dmesg_warn"] = dm
     dm2 = subprocess.run(["dmesg"], capture_output=True, text=True).stdout
-    out["dmesg_irq"] = [l for l in dm2.splitlines() if re.search(r"GIC|gic|irq|IRQ|interrupt|EDAC|SError|spurious|cacheinfo|L2", l)]
+    out["dmesg_irq"] = [
+        l
+        for l in dm2.splitlines()
+        if re.search(r"GIC|gic|irq|IRQ|interrupt|EDAC|SError|spurious|cacheinfo|L2", l)
+    ]
     print(json.dumps(out))
 
 
@@ -112,7 +146,13 @@ def parse_interrupts(text):
         m = re.match(r"\s*([^:]+):\s+((?:\d+\s+){%d})(.*)" % ncpu, l)
         if not m:
             continue
-        rows.append((m.group(1).strip(), [int(x) for x in m.group(2).split()], m.group(3).strip()))
+        rows.append(
+            (
+                m.group(1).strip(),
+                [int(x) for x in m.group(2).split()],
+                m.group(3).strip(),
+            )
+        )
     return ncpu, rows
 
 
@@ -139,7 +179,11 @@ def report(d):
     for n, c, desc in rows:
         if n.startswith("IPI") or "arch_timer" in desc:
             p(f"  {n:6s} {c}  {desc}")
-    tail = [l for l in d["interrupts"].splitlines() if l.strip().startswith(("ERR", "MIS", "Err", "Mis"))]
+    tail = [
+        l
+        for l in d["interrupts"].splitlines()
+        if l.strip().startswith(("ERR", "MIS", "Err", "Mis"))
+    ]
     p("== ERR/MIS: " + (" | ".join(t.strip() for t in tail) or "none"))
     p("\n== /proc/irq spurious counters (non-zero 'unhandled' or count):")
     for n, v in sorted(d["proc_irq"].items(), key=lambda kv: int(kv[0])):
@@ -165,14 +209,20 @@ def report(d):
         spis = []
         for i in range(0, len(ints) - 2, 3):
             kind, num = ints[i], ints[i + 1]
-            spis.append(("SPI" if kind == 0 else "PPI" if kind == 1 else f"k{kind}", num))
-        hw = [(32 + n) if k == "SPI" else (16 + n) if k == "PPI" else n for k, n in spis]
+            spis.append(
+                ("SPI" if kind == 0 else "PPI" if kind == 1 else f"k{kind}", num)
+            )
+        hw = [
+            (32 + n) if k == "SPI" else (16 + n) if k == "PPI" else n for k, n in spis
+        ]
         fired = [f"{h}:{seen[h][0]}" for h in hw if h in seen]
         flag = ""
         if not nd["driver"]:
             flag = "  <-- NO DRIVER BOUND"
         p(f"  {nd['path']:50s} {str(spis):28s} drv={nd['driver']} fired={fired}{flag}")
-    p("\n== DT nodes DISABLED with an interrupt line (an SPI that may still fire unclaimed):")
+    p(
+        "\n== DT nodes DISABLED with an interrupt line (an SPI that may still fire unclaimed):"
+    )
     for nd in d["dt"]:
         if nd["status"] == "disabled":
             ints = nd["ints"] or []
@@ -190,7 +240,10 @@ def report(d):
     p(d["dmesg_warn"] or "  none")
     p("\n== dmesg GIC/irq/EDAC/SError lines:")
     p("\n".join(d["dmesg_irq"][:80]))
-    p("\n== /sys/kernel/debug/irq/irqs entries: %d (domains: %s)" % (len(d["irq_debugfs"]), list(d["domains"])))
+    p(
+        "\n== /sys/kernel/debug/irq/irqs entries: %d (domains: %s)"
+        % (len(d["irq_debugfs"]), list(d["domains"]))
+    )
     return "\n".join(o)
 
 
