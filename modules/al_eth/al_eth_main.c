@@ -6429,6 +6429,12 @@ al_eth_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 
 	netdev->hw_features |= netdev->features | NETIF_F_LOOPBACK;
 
+#if defined(AL_ETH_BUILD_1G_ONLY)
+	/* 64 KiB TSO bursts delay the ACKs behind them in the 1G tx queue:
+	 * bidirectional TCP collapsed to ~200 Mbit/s on one leg (#413). */
+	netif_set_tso_max_size(netdev, 16384);
+#endif
+
 	netdev->vlan_features |= netdev->features;
 
 	/* Do NOT enable NETIF_F_HW_VLAN_CTAG_RX — the switch trunk (sw0)

@@ -91,6 +91,7 @@ Full verified list with file:line: issue #381 comment of 2026-11-24.
 | awto-uboot 2026.x chained from NAND; boot profiles from SSD without a console | differs | #216, docs/boot-select.md |
 | RTC works at 400 kHz I2C (no ABORT wedge) | n/a (4.19 has no abort code) | #86 |
 | Reboot via SP805 restart handler | differs | #51 |
+| al_eth_1g TSO capped at 16 KiB (`netif_set_tso_max_size`): bidirectional 1G TCP no longer collapses one leg | not measured | #413, 2026-12-11: `iperf3 --bidir` host->box 207 -> 810-934 Mbit/s, box->host 941 unchanged |
 | SP805 runtime watchdog armed by systemd (`RuntimeWatchdogSec=17s`): a hung kernel resets itself | NM | #60, 2026-12-02: unfed watchdog reset the SoC 18 s after arming, box back on ssh 42 s later; no spurious reset when fed |
 
 ## Pending (agent campaign, results added here when measured)
