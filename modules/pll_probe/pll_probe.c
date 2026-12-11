@@ -10,8 +10,10 @@
  */
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/smp.h>
 #include <linux/stop_machine.h>
 #include <asm/arch_timer.h>
+#include <asm/sysreg.h>
 
 static unsigned int mhz = 2100;
 module_param(mhz, uint, 0444);
@@ -88,6 +90,29 @@ static unsigned int l2read;
 module_param(l2read, uint, 0444);
 MODULE_PARM_DESC(l2read, "1 = only print L2CTLR_EL1 (data/tag RAM latency) and exit");
 
+/* Cortex-A57 TRM: CPUECTLR[2:0] CPU / [5:3] NEON retention, L2ECTLR[2:0] L2 dynamic retention (0 = off) */
+#define CPUECTLR_EL1	sys_reg(3, 1, 15, 2, 1)
+#define L2ECTLR_EL1	sys_reg(3, 1, 11, 0, 3)
+#define RET_MASK	0x3fULL
+
+static unsigned int noret;
+module_param(noret, uint, 0444);
+MODULE_PARM_DESC(noret, "with l2read=1: clear CPU+NEON retention on every CPU and L2 dynamic retention");
+
+static void ret_fn(void *unused)
+{
+	u64 c = read_sysreg_s(CPUECTLR_EL1), l = read_sysreg_s(L2ECTLR_EL1);
+
+	if (noret) {
+		write_sysreg_s(c & ~RET_MASK, CPUECTLR_EL1);
+		write_sysreg_s(l & ~7ULL, L2ECTLR_EL1);
+		isb();
+	}
+	pr_info("pll_probe: cpu%d CPUECTLR 0x%llx -> 0x%llx (cpu_ret %llu neon_ret %llu) L2ECTLR 0x%llx -> 0x%llx (l2_ret %llu)\n",
+		smp_processor_id(), c, read_sysreg_s(CPUECTLR_EL1), c & 7, (c >> 3) & 7,
+		l, read_sysreg_s(L2ECTLR_EL1), l & 7);
+}
+
 static int __init pll_probe_init(void)
 {
 	struct probe p = { .window = (u64)arch_timer_get_cntfrq() * ms / 1000 };
@@ -99,6 +124,7 @@ static int __init pll_probe_init(void)
 
 		pr_info("pll_probe: L2CTLR_EL1=0x%llx data_lat=%llu tag_lat=%llu data_setup=%llu tag_setup=%llu (fields+1 = cycles)\n",
 			v, (v & 7) + 1, ((v >> 6) & 7) + 1, (v >> 5) & 1, (v >> 9) & 1);
+		on_each_cpu(ret_fn, NULL, 1);
 		return -EAGAIN;
 	}
 
