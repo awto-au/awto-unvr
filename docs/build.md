@@ -20,6 +20,7 @@ in the kernel tree, they are not applied by a build.
 |---|---|---|
 | `ahci-alpine-per-port-msix.patch` | `drivers/ata/ahci_alpine.c` + `drivers/ata/{Kconfig,Makefile}`, `ahci.c` handoff, `unvr_defconfig` | `CONFIG_AHCI_ALPINE=y` FATAL, both kernel scripts (#92) |
 | `i2c-designware-no-enable-abort.patch` | `snps,no-enable-abort` + `snps,no-sda-rx-hold` DT opt-outs in `i2c-designware-common.c` | `check_kernel_patches()` source-marker FATAL (#86) |
+| `sp805-wdt-restart-priority.patch` | optional `restart-priority` u32 DT property in `sp805_wdt.c` (default 128); wdt0 sets 192 to outrank PSCI 129 | `check_kernel_patches()` source-marker FATAL (#410) |
 | `arm64-alpine-select-net-devlink.patch` | `ARCH_ALPINE select NET_DEVLINK if NET` in `Kconfig.platforms` | `CONFIG_NET_DEVLINK=y` FATAL, `build-linux-fedora.py` |
 
 The i2c one has no config symbol of its own - it is a behaviour change

@@ -260,6 +260,11 @@ KERNEL_PATCH_MARKERS = {
         "patches/i2c-designware-no-enable-abort.patch",
         "#86",
     ),
+    "drivers/watchdog/sp805_wdt.c": (
+        '"restart-priority"',
+        "patches/sp805-wdt-restart-priority.patch",
+        "#410",
+    ),
 }
 
 

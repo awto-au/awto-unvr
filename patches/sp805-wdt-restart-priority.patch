@@ -1,0 +1,52 @@
+Subject: watchdog: sp805: optional restart-priority DT property
+
+Tree: tmp/refs/linux-v7.4-rc5 (torvalds/linux mainline)
+Issue: #410
+
+PSCI's restart handler (priority 129) outranks sp805_wdt's (128). The
+AL-324 firmware does not implement PSCI SYSTEM_RESET, so `reboot` hangs at
+"Restarting system". restart-priority (u32, optional, default 128) on the
+SP805 node lets the board outrank PSCI; wdt0 sets 192. Replaces the
+out-of-tree modules/al_reboot sys-off handler.
+
+diff --git a/Documentation/devicetree/bindings/watchdog/arm,sp805.yaml b/Documentation/devicetree/bindings/watchdog/arm,sp805.yaml
+index 690456839fcc..e3d6e45bba7c 100644
+--- a/Documentation/devicetree/bindings/watchdog/arm,sp805.yaml
++++ b/Documentation/devicetree/bindings/watchdog/arm,sp805.yaml
+@@ -55,6 +55,13 @@ properties:
+     maxItems: 1
+     description: WDOGRESn input reset signal for sp805 module.
+ 
++  restart-priority:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    default: 128
++    description:
++      Priority of this watchdog as a system restart handler. Raise above
++      129 to outrank PSCI SYSTEM_RESET where firmware does not implement it.
++
+ required:
+   - compatible
+   - reg
+diff --git a/drivers/watchdog/sp805_wdt.c b/drivers/watchdog/sp805_wdt.c
+index 4e4febc52853..23a80f4fbffb 100644
+--- a/drivers/watchdog/sp805_wdt.c
++++ b/drivers/watchdog/sp805_wdt.c
+@@ -240,6 +240,7 @@ sp805_wdt_probe(struct amba_device *adev, const struct amba_id *id)
+ {
+ 	struct sp805_wdt *wdt;
+ 	struct reset_control *rst;
++	u32 restart_prio = 128;
+ 	u64 rate = 0;
+ 	int ret = 0;
+ 
+@@ -290,7 +291,9 @@ sp805_wdt_probe(struct amba_device *adev, const struct amba_id *id)
+ 	spin_lock_init(&wdt->lock);
+ 	watchdog_set_nowayout(&wdt->wdd, nowayout);
+ 	watchdog_set_drvdata(&wdt->wdd, wdt);
+-	watchdog_set_restart_priority(&wdt->wdd, 128);
++	/* "restart-priority" lets a board outrank a non-functional PSCI SYSTEM_RESET (129) */
++	device_property_read_u32(&adev->dev, "restart-priority", &restart_prio);
++	watchdog_set_restart_priority(&wdt->wdd, restart_prio);
+ 	watchdog_stop_on_unregister(&wdt->wdd);
+ 
+ 	/*

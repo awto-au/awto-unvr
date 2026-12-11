@@ -507,18 +507,7 @@
 	};
 
 	/*
-	 * Reboot controller (triggers watchdog reset). At root, not under /soc:
-	 * it has no reg/ranges, so a unit address under the simple-bus soc would
-	 * be malformed. al_reboot binds by compatible via root-node platform
-	 * population; the wdt-parent phandle is location-independent.
-	 */
-	reboot: reboot {
-		compatible = "annapurna-labs,alpine-reboot";
-		wdt-parent = <&wdt0>;
-	};
-
-	/*
-	 * 10G SFP+ cage (eth2). At root like reboot/thermal-zones above: no
+	 * 10G SFP+ cage (eth2). At root like thermal-zones above: no
 	 * reg of its own, just an i2c-bus phandle to the mux channel the
 	 * module EEPROM answers on (i2c-2 = mux ch1, docs/i2c-map.md). No
 	 * mod-def0/los/tx-fault/tx-disable GPIOs - none identified on this
@@ -734,6 +723,9 @@
 /* SoC blocks this board uses (nodes in alpine-v2.dtsi). */
 &wdt0 {
 	status = "okay";
+	/* Outranks PSCI (129): its SYSTEM_RESET is unimplemented, reboot would hang (#410).
+	 * Property from patches/sp805-wdt-restart-priority.patch. */
+	restart-priority = <192>;
 };
 
 &gpio0 {
