@@ -90,7 +90,7 @@ KMOD_LINKS = ("modprobe", "insmod", "lsmod", "depmod")
 # i2c-designware + fixed before ahci_alpine: SATA's DT *-supply bay rails sit on i2c pca9575;
 # without them fw_devlink defers the AHCI probe forever (bind -> EAGAIN, #338, #104).
 MODULES = ("ramoops", "al_eth_1g", "netconsole", "i2c_designware_platform", "fixed", "ahci_alpine", "sd_mod", "ext4", "loop", "squashfs", "overlay", "sp805_wdt",
-           "al_reboot", "zfs")  # fmt: skip
+           "zfs")  # fmt: skip
 CONF = {
     "JOB_DIR": JOB_DIR,
     "P2_PARTUUID": P2_PARTUUID,

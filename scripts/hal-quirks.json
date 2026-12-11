@@ -68,7 +68,7 @@
       }
     },
     "exempt": {
-      "modules/al_nand, al_thermal, al_sgpo, al_reboot, ubnt_hdd_pwrctl": "Own no UDMA queues - no engine state to carry across a reload."
+      "modules/al_nand, al_thermal, al_sgpo, ubnt_hdd_pwrctl": "Own no UDMA queues - no engine state to carry across a reload."
     },
     "verified_on_hardware": true
   }

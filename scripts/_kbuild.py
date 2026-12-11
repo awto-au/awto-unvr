@@ -26,7 +26,7 @@ CC_ARG = [f"CC=ccache {CROSS}gcc"] if shutil.which("ccache") else []
 ENV = dict(os.environ, ARCH="arm64", CROSS_COMPILE=CROSS)
 
 # al_eth is two .ko's (#131: one per PCI ID, so udev's per-device modprobes never race).
-# al_reboot: the only working reset on AL-324 (#51). ubnt_hdd_pwrctl, al_nand: #208.
+# ubnt_hdd_pwrctl, al_nand: #208.
 # ata_ledtrig: per-bay SATA activity LED triggers (#329).
 OOT_MODULES = (
     "al_eth",
@@ -34,7 +34,6 @@ OOT_MODULES = (
     "al_ssm",
     "al_sgpo",
     "al_thermal",
-    "al_reboot",
     "ubnt_hdd_pwrctl",
     "al_nand",
     "ata_ledtrig",

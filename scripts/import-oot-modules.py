@@ -28,7 +28,7 @@ REPO = "/mnt/2tb/git/awto-unvr"
 PORT = "/mnt/2tb/unvr-port-refs/linux-alpine-v2/modules"
 # Imported: the OOT al_* module source trees. rtl8370mb/al_thermal excluded (no
 # build script compiles them; al_thermal doesn't exist).
-MODULES = ("al_eth", "al_ssm", "al_dma", "al_sgpo", "al_reboot")
+MODULES = ("al_eth", "al_ssm", "al_dma", "al_sgpo")
 
 SRC_EXT = {".c", ".h"}
 SRC_NAMES = {"Makefile", "Kbuild", "README.md"}
