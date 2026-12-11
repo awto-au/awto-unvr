@@ -9,9 +9,12 @@
  * The command sequencing and the HW-ECC read/write page paths are the
  * vendor's; the glue around them is rewritten against the current API.
  *
- * Deliberately on chip->legacy: the HW-ECC read path calls chip->legacy.cmdfunc
- * (READOOB/RNDOUT) itself mid-page, which has no exec_op() equivalent. Porting
- * to exec_op() would mean redesigning that path, not porting it.
+ * nand_controller_ops.exec_op (#268): the core builds CMD/ADDR/DATA/WAITRDY
+ * lists and each maps onto the controller's command FIFO. The HW-ECC page
+ * hooks use nand_read_page_op / nand_change_read_column_op /
+ * nand_change_write_column_op like any exec_op driver; the parity phase of a
+ * write is a DATA_OUT carrying al_nand_parity_marker (the controller supplies
+ * the bytes).
  */
 
 #include <linux/clk.h>
@@ -133,11 +136,6 @@ struct al_nand_data {
 	struct al_nand_extra_dev_properties ext_props;
 	void __iomem *pbs_base;
 
-	/* read_byte() emulation: the controller has no byte read, so a 4-byte
-	 * code word is fetched and handed out one byte at a time. -1 = empty. */
-	u8 word_cache[4];
-	int cache_pos;
-
 	u32 cw_size;
 	unsigned long clk_khz;
 
@@ -153,7 +151,7 @@ struct al_nand_data {
 	u8 max_mode;
 	const char *max_mode_src;
 
-	/* write_buf() or SPARE_WRITE_COUNT queued data the controller may not
+	/* A data-out or SPARE_WRITE_COUNT queued data the controller may not
 	 * have clocked out yet; cleared once the command FIFO drains. */
 	bool data_out_pending;
 
@@ -170,17 +168,8 @@ struct al_nand_data {
 	 * attach_chip(). See AL_NAND_RDY_POLL_FLOOR_MS. */
 	unsigned int rdy_poll_ms;
 
-	/* Per-operation error latch. cmd_ctrl(), read_buf(), read_byte() and
-	 * write_buf() cannot return an error to the core; they record it here
-	 * with al_nand_err_set() and the hooks that CAN return one report it
-	 * with al_nand_err_report(). See "error latch" below. */
-	int op_err;
-
-	/* The core's nand_wait(), wrapped by al_nand_waitfunc(). */
-	int (*core_waitfunc)(struct nand_chip *chip);
-
-	/* A PROGRAM or ERASE has been started and waitfunc() has not yet seen
-	 * it finish. While set, the command FIFO may hold an entry that retires
+	/* A PROGRAM or ERASE has been started and its WAITRDY has not yet
+	 * finished. While set, the command FIFO may hold an entry that retires
 	 * only when the DEVICE is ready - see al_nand_wait_cmd_fifo_empty(). */
 	bool array_busy;
 
@@ -235,38 +224,6 @@ static int al_nand_timing_params_set(struct al_nand_device_timing *timing,
 	timing->readDelay = NAND_CLK_CYCLES(khz, 3);
 
 	return 0;
-}
-
-/******************************************************************************/
-/******************************* error latch **********************************/
-/******************************************************************************/
-
-/*
- * The core's legacy callbacks cmd_ctrl(), read_buf(), read_byte() and
- * write_buf() return void/u8, so a failure inside them has nowhere to go. It is
- * latched here instead, and EVERY hook that does return an int reports it:
- * ecc.{read,write}_page{,_raw}, ecc.{read,write}_oob and waitfunc (which ends
- * every PROGRAM and ERASE).
- *
- * - First error wins; reporting clears the latch.
- * - Not reset at the start of an op: the status read in nand_check_wp() runs
- *   before the page hook and its failure must still be reported.
- * - The chip lock serialises ops, so one latch per chip is enough.
- */
-static void al_nand_err_set(struct al_nand_data *nand, int err)
-{
-	if (err && !nand->op_err)
-		nand->op_err = err;
-}
-
-/* Fold the latch into ret: a latched error beats a "success" ret. */
-static int al_nand_err_report(struct al_nand_data *nand, int ret)
-{
-	int err = nand->op_err;
-
-	nand->op_err = 0;
-
-	return err ? err : ret;
 }
 
 /* What a failed read hands back instead of stale bytes. 0xff has
@@ -483,73 +440,80 @@ drained:
 	return 0;
 }
 
-static void al_nand_cmd_ctrl(struct nand_chip *chip, int dat,
-			     unsigned int ctrl)
+/* One CMD or ADDRESS cycle, then drain the FIFO. */
+static int al_nand_cmd(struct al_nand_data *nand, bool is_cmd, u8 byte)
 {
-	struct al_nand_data *nand = to_al_nand(chip);
-	enum al_nand_command_type type;
-	u32 cmd;
+	enum al_nand_command_type type = is_cmd ?
+		AL_NAND_COMMAND_TYPE_CMD : AL_NAND_COMMAND_TYPE_ADDRESS;
 	int ret;
 
-	if (!(ctrl & (NAND_CLE | NAND_ALE)))
-		return;
+	dev_dbg(nand->dev, "exec_op: %s 0x%02x\n", is_cmd ? "CMD" : "ADDR",
+		byte);
 
-	nand->cache_pos = -1;
-
-	type = ((ctrl & NAND_CTRL_CLE) == NAND_CTRL_CLE) ?
-		       AL_NAND_COMMAND_TYPE_CMD :
-		       AL_NAND_COMMAND_TYPE_ADDRESS;
-
-	cmd = AL_NAND_CMD_SEQ_ENTRY(type, dat & 0xff);
-	dev_dbg(nand->dev, "cmd_ctrl: %s 0x%02x (ctrl 0x%x)\n",
-		type == AL_NAND_COMMAND_TYPE_CMD ? "CMD" : "ADDR",
-		dat & 0xff, ctrl);
-
-	/* ERASE2 and PAGEPROG start the array operation; cleared by waitfunc(). */
-	if (type == AL_NAND_COMMAND_TYPE_CMD &&
-	    (dat == NAND_CMD_ERASE2 || dat == NAND_CMD_PAGEPROG))
+	/* ERASE2 and PAGEPROG start the array operation; cleared by WAITRDY. */
+	if (is_cmd && (byte == NAND_CMD_ERASE2 || byte == NAND_CMD_PAGEPROG))
 		nand->array_busy = true;
 
-	al_nand_cmd_single_execute(&nand->nand_obj, cmd);
+	al_nand_cmd_single_execute(&nand->nand_obj,
+				   AL_NAND_CMD_SEQ_ENTRY(type, byte));
 
-	/* The entry is a CMD/ADDRESS cycle; bound chosen by array_busy and
-	 * data_out_pending (RNDIN behind write_buf()). */
-	al_nand_err_set(nand, al_nand_wait_cmd_fifo_empty(
-				      nand, type == AL_NAND_COMMAND_TYPE_CMD ?
-						    "CMD" : "ADDR", dat & 0xff));
+	/* Bound chosen by array_busy and data_out_pending (RNDIN behind data). */
+	ret = al_nand_wait_cmd_fifo_empty(nand, is_cmd ? "CMD" : "ADDR", byte);
+	if (ret && byte != NAND_CMD_PAGEPROG)
+		return ret;
 
-	if (dat == NAND_CMD_PAGEPROG && (ctrl & NAND_CLE)) {
-		cmd = AL_NAND_CMD_SEQ_ENTRY(
-			AL_NAND_COMMAND_TYPE_WAIT_FOR_READY, 0);
-		al_nand_cmd_single_execute(&nand->nand_obj, cmd);
+	if (is_cmd && byte == NAND_CMD_PAGEPROG) {
+		int rdy;
+
+		al_nand_cmd_single_execute(
+			&nand->nand_obj,
+			AL_NAND_CMD_SEQ_ENTRY(
+				AL_NAND_COMMAND_TYPE_WAIT_FOR_READY, 0));
 
 		/* tPROG, not FIFO drain - the controller holds this entry
 		 * until the device asserts ready. */
-		ret = al_nand_wait_dev_ready(nand, "PAGEPROG");
-		al_nand_err_set(nand, ret);
-		if (!ret)
+		rdy = al_nand_wait_dev_ready(nand, "PAGEPROG");
+		if (!rdy)
 			nand->array_busy = false;
 
 		al_nand_wp_set_enable(&nand->nand_obj, 1);
 		al_nand_tx_set_enable(&nand->nand_obj, 0);
+
+		return ret ? ret : rdy;
 	}
+
+	return ret;
 }
 
-static void al_nand_select_chip(struct nand_chip *chip, int cs)
+/*
+ * WAITRDY: the device is ready once the controller says so. After PAGEPROG /
+ * ERASE2 the FIFO wait in al_nand_cmd() has already waited out tPROG/tBERS
+ * with the per-chip bound; this confirms ready.
+ *   waits for:  R/B# high (tR, tRST, tCCS, ...)
+ *   limit:      timeout_ms from the core, which derives it from the chip's
+ *               ONFI parameter page (1.25x slack is the core's)
+ *   on expiry:  -ETIMEDOUT naming the limit and elapsed time
+ */
+static int al_nand_waitrdy(struct al_nand_data *nand, unsigned int timeout_ms)
 {
-	struct al_nand_data *nand = to_al_nand(chip);
+	unsigned long start = jiffies;
+	unsigned long deadline = start + msecs_to_jiffies(timeout_ms) + 1;
 
-	if (cs < 0)
-		return;
+	nand->array_busy = false;
 
-	al_nand_dev_select(&nand->nand_obj, cs);
-}
+	do {
+		if (al_nand_dev_is_ready(&nand->nand_obj))
+			return 0;
+		cond_resched();
+	} while (time_before(jiffies, deadline));
 
-static int al_nand_dev_ready(struct nand_chip *chip)
-{
-	struct al_nand_data *nand = to_al_nand(chip);
+	if (al_nand_dev_is_ready(&nand->nand_obj))
+		return 0;
 
-	return al_nand_dev_is_ready(&nand->nand_obj);
+	dev_err(nand->dev, "WAITRDY: device not ready after %u ms (elapsed %u ms)\n",
+		timeout_ms, jiffies_to_msecs(jiffies - start));
+
+	return -ETIMEDOUT;
 }
 
 /*
@@ -577,9 +541,8 @@ static bool al_nand_inject_timeout(struct al_nand_data *nand, int len)
 }
 
 /*
- * Fetch len bytes (a multiple of 4) from the data FIFO. On failure the error is
- * latched and the rest of buf is poisoned, never left holding whatever the
- * caller had there.
+ * Fetch len bytes (a multiple of 4) from the data FIFO. On failure the rest of
+ * buf is poisoned, never left holding whatever the caller had there.
  */
 static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 {
@@ -589,9 +552,8 @@ static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 	u32 cw_count;
 	int ret;
 
-	/* The controller moves whole 4-byte words, and a pending read_byte()
-	 * cache would make this read start mid-word. */
-	if (WARN_ON(len & 3) || WARN_ON(nand->cache_pos != -1)) {
+	/* The controller moves whole 4-byte words. */
+	if (WARN_ON(len & 3)) {
 		ret = -EINVAL;
 		goto fail;
 	}
@@ -625,7 +587,7 @@ static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 			goto fail;
 		}
 
-		dev_dbg(nand->dev, "read_buf: cw %u, first %*ph\n", cw_size,
+		dev_dbg(nand->dev, "data_in: cw %u, first %*ph\n", cw_size,
 			min(cw_size, 8U), buf);
 		buf += cw_size;
 		len -= cw_size;
@@ -642,51 +604,42 @@ static int al_nand_read_words(struct al_nand_data *nand, u8 *buf, int len)
 
 fail:
 	memset(buf, AL_NAND_READ_POISON, len);
-	al_nand_err_set(nand, ret);
 
 	return ret;
 }
 
-static void al_nand_read_buf(struct nand_chip *chip, u8 *buf, int len)
+/* DATA_IN of any length: whole words direct, a short tail through a word. */
+static int al_nand_data_in(struct al_nand_data *nand, u8 *buf,
+			   unsigned int len)
 {
-	/* void by the core's contract; the error is latched by the callee. */
-	al_nand_read_words(to_al_nand(chip), buf, len);
-}
+	unsigned int body = len & ~3U;
+	int ret = 0;
 
-/* The controller has no byte read; fetch a 4-byte word and hand it out. */
-static u8 al_nand_read_byte(struct nand_chip *chip)
-{
-	struct al_nand_data *nand = to_al_nand(chip);
-	u8 ret;
+	if (body)
+		ret = al_nand_read_words(nand, buf, body);
+	if (!ret && (len & 3)) {
+		u8 tail[4];
 
-	if (nand->cache_pos == -1) {
-		/* On failure leave the cache empty: handing out cache[0] would
-		 * be the previous read's byte, e.g. an old "ready, pass". */
-		if (al_nand_read_words(nand, nand->word_cache,
-				       sizeof(nand->word_cache)))
-			return AL_NAND_READ_POISON;
-		nand->cache_pos = 0;
+		ret = al_nand_read_words(nand, tail, sizeof(tail));
+		if (!ret)
+			memcpy(buf + body, tail, len & 3);
+		else
+			memset(buf + body, AL_NAND_READ_POISON, len & 3);
 	}
 
-	ret = nand->word_cache[nand->cache_pos++];
-	if (nand->cache_pos == sizeof(nand->word_cache))
-		nand->cache_pos = -1;
-
 	return ret;
 }
 
-static void al_nand_write_buf(struct nand_chip *chip, const u8 *buf, int len)
+/* Page data out, whole 4-byte words only: the HAL steps 4 at a time. */
+static int al_nand_write_words(struct al_nand_data *nand, const u8 *buf,
+			       unsigned int len)
 {
-	struct al_nand_data *nand = to_al_nand(chip);
-	u32 cw_size = chip->ecc.size;
+	u32 cw_size = nand->chip.ecc.size;
 	u32 cw_count;
-	int ret;
+	int ret = 0;
 
-	/* Whole 4-byte words only, as read_buf(): the HAL steps 4 at a time. */
-	if (WARN_ON(len & 3)) {
-		al_nand_err_set(nand, -EINVAL);
-		return;
-	}
+	if (WARN_ON(len & 3))
+		return -EINVAL;
 
 	al_nand_tx_set_enable(&nand->nand_obj, 1);
 	al_nand_wp_set_enable(&nand->nand_obj, 0);
@@ -703,47 +656,168 @@ static void al_nand_write_buf(struct nand_chip *chip, const u8 *buf, int len)
 	nand->data_out_pending = true;
 
 	while (len > 0) {
-		/* write_buf() is void: latch the failure, see "error latch". */
 		ret = al_nand_wait_for_irq(nand, AL_NAND_INTR_STATUS_BUF_WRRDY);
-		if (ret) {
-			al_nand_err_set(nand, ret);
-			return;
-		}
+		if (ret)
+			goto fail;
 
-		/* al_nand_data_buff_write(), NOT a memcpy - and only correct
-		 * since the HAL fix that pointed it at obj->data_buff_base
-		 * instead of the no-wrapper register. See al_nand_read_buf(). */
+		/* al_nand_data_buff_write(), NOT a memcpy: the data buffer is a
+		 * FIFO register at one fixed address. See al_nand_read_words(). */
 		if (al_nand_data_buff_write(&nand->nand_obj, cw_size, buf)) {
 			dev_err(nand->dev, "data_buff_write failed (cw %u)\n",
 				cw_size);
-			al_nand_err_set(nand, -EIO);
-			return;
+			ret = -EIO;
+			goto fail;
 		}
 		buf += cw_size;
 		len -= cw_size;
 	}
 
-	/* WP re-enable and TX disable happen in al_nand_cmd_ctrl() after
-	 * PAGEPROG + WAIT_FOR_READY, so all data is known written first. */
+	/* WP re-enable and TX disable happen in al_nand_cmd() after PAGEPROG +
+	 * WAIT_FOR_READY, so all data is known written first. */
+	return 0;
+
+fail:
+	/* No PAGEPROG follows a failed load: undo the TX/WP state here. */
+	al_nand_wp_set_enable(&nand->nand_obj, 1);
+	al_nand_tx_set_enable(&nand->nand_obj, 0);
+
+	return ret;
 }
 
 /*
- * Ends every PROGRAM and ERASE, so a latched error reaches the core on any of
- * them - including PAGEPROG's own ready timeout, which is latched by cmd_ctrl()
- * and nowhere else.
- *
- * core_waitfunc() runs even with an error latched: it is what waits out the
- * device. Returning first would end nand_erase_op() mid-tBERS with the chip
- * still busy for the next command (#302).
+ * Data-out carrying only this marker is the ECC parity phase: the controller
+ * generates the bytes (SPARE_WRITE_COUNT), the host sends none.
  */
-static int al_nand_waitfunc(struct nand_chip *chip)
+static const u8 al_nand_parity_marker[1];
+
+static int al_nand_parity_out(struct al_nand_data *nand, unsigned int len)
+{
+	if (len != nand->ecc_bytes)
+		return -EINVAL;
+
+	al_nand_tx_set_enable(&nand->nand_obj, 1);
+	al_nand_wp_set_enable(&nand->nand_obj, 0);
+	al_nand_cmd_single_execute(
+		&nand->nand_obj,
+		AL_NAND_CMD_SEQ_ENTRY(AL_NAND_COMMAND_TYPE_WAIT_CYCLE_COUNT, 0));
+
+	/* Hand the controller's ECC bytes to the device's OOB. */
+	nand->data_out_pending = true;
+	al_nand_send_byte_count_cmd(&nand->nand_obj,
+				    AL_NAND_COMMAND_TYPE_SPARE_WRITE_COUNT,
+				    len);
+
+	return al_nand_wait_cmd_fifo_empty(nand, "SPARE_WRITE", len);
+}
+
+/*
+ * One data-out byte per STATUS_WRITE entry, for force_8bit data (SET FEATURES'
+ * four parameter bytes). The controller carries the byte in the command entry
+ * itself; the word path only moves whole 4-byte words.
+ */
+static int al_nand_data_out_bytes(struct al_nand_data *nand, const u8 *buf,
+				  unsigned int len)
+{
+	int ret;
+
+	while (len--) {
+		al_nand_cmd_single_execute(
+			&nand->nand_obj,
+			AL_NAND_CMD_SEQ_ENTRY(AL_NAND_COMMAND_TYPE_STATUS_WRITE,
+					      *buf));
+		ret = al_nand_wait_cmd_fifo_empty(nand, "STATUS_WRITE", *buf);
+		if (ret)
+			return ret;
+		buf++;
+	}
+
+	return 0;
+}
+
+/* Unsupported shapes are refused here so check_only and the real run agree. */
+static int al_nand_check_instr(const struct nand_op_instr *instr, bool first)
+{
+	switch (instr->type) {
+	case NAND_OP_CMD_INSTR:
+		/* Sequential cache read: nothing here drives it (#268). */
+		if (instr->ctx.cmd.opcode == NAND_CMD_READCACHESEQ ||
+		    instr->ctx.cmd.opcode == NAND_CMD_READCACHEEND)
+			return -ENOTSUPP;
+		return 0;
+	case NAND_OP_ADDR_INSTR:
+	case NAND_OP_WAITRDY_INSTR:
+		return 0;
+	case NAND_OP_DATA_IN_INSTR:
+		/* A bare data read is the core's "data_only_read" probe. */
+		return first ? -ENOTSUPP : 0;
+	case NAND_OP_DATA_OUT_INSTR:
+		if (!instr->ctx.data.force_8bit && (instr->ctx.data.len & 3))
+			return -ENOTSUPP;
+		return 0;
+	default:
+		return -ENOTSUPP;
+	}
+}
+
+static int al_nand_exec_instr(struct al_nand_data *nand,
+			      const struct nand_op_instr *instr)
+{
+	unsigned int i;
+	int ret;
+
+	switch (instr->type) {
+	case NAND_OP_CMD_INSTR:
+		return al_nand_cmd(nand, true, instr->ctx.cmd.opcode);
+	case NAND_OP_ADDR_INSTR:
+		for (i = 0; i < instr->ctx.addr.naddrs; i++) {
+			ret = al_nand_cmd(nand, false, instr->ctx.addr.addrs[i]);
+			if (ret)
+				return ret;
+		}
+		return 0;
+	case NAND_OP_DATA_IN_INSTR:
+		return al_nand_data_in(nand, instr->ctx.data.buf.in,
+				       instr->ctx.data.len);
+	case NAND_OP_DATA_OUT_INSTR:
+		if (instr->ctx.data.buf.out == al_nand_parity_marker)
+			return al_nand_parity_out(nand, instr->ctx.data.len);
+		if (instr->ctx.data.force_8bit)
+			return al_nand_data_out_bytes(nand,
+						      instr->ctx.data.buf.out,
+						      instr->ctx.data.len);
+		return al_nand_write_words(nand, instr->ctx.data.buf.out,
+					   instr->ctx.data.len);
+	case NAND_OP_WAITRDY_INSTR:
+		return al_nand_waitrdy(nand, instr->ctx.waitrdy.timeout_ms);
+	default:
+		return -ENOTSUPP;
+	}
+}
+
+static int al_nand_exec_op(struct nand_chip *chip,
+			   const struct nand_operation *op, bool check_only)
 {
 	struct al_nand_data *nand = to_al_nand(chip);
-	int status = nand->core_waitfunc(chip);
+	unsigned int i;
+	int ret;
 
-	nand->array_busy = false;
+	for (i = 0; i < op->ninstrs; i++) {
+		ret = al_nand_check_instr(&op->instrs[i], !i);
+		if (ret)
+			return ret;
+	}
+	if (check_only)
+		return 0;
 
-	return al_nand_err_report(nand, status);
+	al_nand_dev_select(&nand->nand_obj, op->cs);
+
+	for (i = 0; i < op->ninstrs; i++) {
+		ret = al_nand_exec_instr(nand, &op->instrs[i]);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
 }
 
 /******************************************************************************/
@@ -814,15 +888,14 @@ static int al_nand_erased_or_bad(struct nand_chip *chip, u8 *buf, int page)
 	int i, stat, ret;
 
 	/* Raw re-read: the ECC path already rewrote buf and dropped the parity.
-	 * A failed read_buf() leaves 0xff in buf/oob_poi and only latches the
-	 * error, which would pass the check below as a blank page. */
+	 * A failed read leaves 0xff in buf/oob_poi, which would pass the check
+	 * below as a blank page: its error must stop here. */
 	nand->in_reread = true;
 	ret = nand_read_page_op(chip, page, 0, buf, mtd->writesize);
 	if (!ret)
 		ret = nand_read_oob_op(chip, page, 0, chip->oob_poi,
 				       mtd->oobsize);
 	nand->in_reread = false;
-	ret = al_nand_err_report(nand, ret);
 	if (ret)
 		return ret;
 
@@ -857,13 +930,15 @@ static int al_nand_ecc_read_page(struct nand_chip *chip, u8 *buf,
 
 	/* The ECC engine needs the OOB before the data, so read the OOB into
 	 * the controller first, then rewind the column to 0 for the data. */
-	chip->legacy.cmdfunc(chip, NAND_CMD_READOOB, nand->ecc_offset, page);
-	al_nand_send_byte_count_cmd(&nand->nand_obj,
-				    AL_NAND_COMMAND_TYPE_SPARE_READ_COUNT,
-				    nand->ecc_bytes);
-
-	chip->legacy.cmdfunc(chip, NAND_CMD_RNDOUT, 0x00, -1);
-	chip->legacy.read_buf(chip, buf, mtd->writesize);
+	ret = nand_read_page_op(chip, page, mtd->writesize + nand->ecc_offset,
+				NULL, 0);
+	if (!ret) {
+		al_nand_send_byte_count_cmd(
+			&nand->nand_obj, AL_NAND_COMMAND_TYPE_SPARE_READ_COUNT,
+			nand->ecc_bytes);
+		ret = nand_change_read_column_op(chip, 0, buf, mtd->writesize,
+						 false);
+	}
 
 	uncorr = al_nand_uncorr_err_get(&nand->nand_obj);
 	corr = al_nand_corr_err_get(&nand->nand_obj);
@@ -872,7 +947,6 @@ static int al_nand_ecc_read_page(struct nand_chip *chip, u8 *buf,
 
 	/* A command or data-FIFO failure above means buf is poison and the
 	 * ECC flags describe nothing. Report it, don't interpret them. */
-	ret = al_nand_err_report(nand, 0);
 	if (ret)
 		return ret;
 
@@ -881,7 +955,6 @@ static int al_nand_ecc_read_page(struct nand_chip *chip, u8 *buf,
 	if (oob_required) {
 		ret = nand_read_oob_op(chip, page, 0, chip->oob_poi,
 				       mtd->oobsize);
-		ret = al_nand_err_report(nand, ret);
 		if (ret)
 			return ret;
 	}
@@ -931,18 +1004,11 @@ static int al_nand_ecc_read_subpage(struct nand_chip *chip, u32 offs, u32 len,
 	return -ENOTSUPP;
 }
 
-/*
- * The core's nand_write_page() calls this and NOTHING else - it issues no SEQIN
- * and no PAGEPROG of its own, so the whole program sequence belongs here. The
- * port had dropped both halves and written only the data buffer, which is why
- * nandwrite exited 0 on a page that stayed erased (#208).
- */
 static int al_nand_ecc_write_page(struct nand_chip *chip, const u8 *buf,
 				  int oob_required, int page)
 {
 	struct al_nand_data *nand = to_al_nand(chip);
 	struct mtd_info *mtd = nand_to_mtd(chip);
-	u32 cmd;
 	int ret;
 
 	/* The controller generates the OOB parity itself and has no pass that
@@ -952,33 +1018,14 @@ static int al_nand_ecc_write_page(struct nand_chip *chip, const u8 *buf,
 
 	al_nand_ecc_set_enabled(&nand->nand_obj, 1);
 
-	/* SEQIN + address cycles + write_buf(); failures there are latched. */
+	/* SEQIN + address cycles + page data, then RNDIN to the parity area
+	 * and the controller-generated parity. */
 	ret = nand_prog_page_begin_op(chip, page, 0, buf, mtd->writesize);
-	ret = al_nand_err_report(nand, ret);
-	if (ret)
-		goto out;
+	if (!ret)
+		ret = nand_change_write_column_op(
+			chip, mtd->writesize + nand->ecc_offset,
+			al_nand_parity_marker, nand->ecc_bytes, false);
 
-	chip->legacy.cmdfunc(chip, NAND_CMD_RNDIN,
-			     mtd->writesize + nand->ecc_offset, -1);
-
-	cmd = AL_NAND_CMD_SEQ_ENTRY(AL_NAND_COMMAND_TYPE_WAIT_CYCLE_COUNT, 0);
-
-	al_nand_tx_set_enable(&nand->nand_obj, 1);
-	al_nand_wp_set_enable(&nand->nand_obj, 0);
-	al_nand_cmd_single_execute(&nand->nand_obj, cmd);
-
-	/* Hand the controller's ECC bytes to the device's OOB. */
-	nand->data_out_pending = true;
-	al_nand_send_byte_count_cmd(&nand->nand_obj,
-				    AL_NAND_COMMAND_TYPE_SPARE_WRITE_COUNT,
-				    nand->ecc_bytes);
-
-	ret = al_nand_wait_cmd_fifo_empty(nand, "SPARE_WRITE",
-					  nand->ecc_bytes);
-	/* RNDIN's own FIFO drain is latched by cmd_ctrl(). */
-	ret = al_nand_err_report(nand, ret);
-
-out:
 	al_nand_wp_set_enable(&nand->nand_obj, 1);
 	al_nand_tx_set_enable(&nand->nand_obj, 0);
 	al_nand_ecc_set_enabled(&nand->nand_obj, 0);
@@ -986,75 +1033,10 @@ out:
 	if (ret)
 		return ret;
 
-	/* PAGEPROG + waitfunc: a PAGEPROG ready timeout is latched by
-	 * cmd_ctrl() and reported by al_nand_waitfunc(); -EIO comes from
-	 * NAND_STATUS_FAIL. Either makes a failed program visible to
+	/* PAGEPROG + WAITRDY + status; -EIO from NAND_STATUS_FAIL, a ready
+	 * timeout from WAITRDY. Either makes a failed program visible to
 	 * nandwrite's exit status. */
-	return al_nand_err_report(nand, nand_prog_page_end_op(chip));
-}
-
-/*
- * Raw page and OOB hooks. The core defaults (nand_{read,write}_page_raw,
- * nand_{read,write}_oob_std) run the same read_buf()/write_buf() that latch
- * their failures but never look at the latch, so MTD_OPS_RAW access, OOB
- * writes and bad-block marking would succeed regardless. These check it, so
- * every path into the data FIFO is covered.
- */
-static int al_nand_ecc_read_page_raw(struct nand_chip *chip, u8 *buf,
-				     int oob_required, int page)
-{
-	return al_nand_err_report(
-		to_al_nand(chip),
-		nand_read_page_raw(chip, buf, oob_required, page));
-}
-
-static int al_nand_ecc_read_oob(struct nand_chip *chip, int page)
-{
-	return al_nand_err_report(to_al_nand(chip),
-				  nand_read_oob_std(chip, page));
-}
-
-/*
- * Finish a program whose data phase is already in the chip: PAGEPROG and
- * waitfunc if ret is 0, else undo write_buf()'s TX enable/WP disable (PAGEPROG
- * would have done it) and do NOT program a half-loaded page.
- */
-static int al_nand_prog_page_finish(struct nand_chip *chip, int ret)
-{
-	struct al_nand_data *nand = to_al_nand(chip);
-
-	ret = al_nand_err_report(nand, ret);
-	if (ret) {
-		al_nand_wp_set_enable(&nand->nand_obj, 1);
-		al_nand_tx_set_enable(&nand->nand_obj, 0);
-		return ret;
-	}
-
-	return al_nand_err_report(nand, nand_prog_page_end_op(chip));
-}
-
-static int al_nand_ecc_write_page_raw(struct nand_chip *chip, const u8 *buf,
-				      int oob_required, int page)
-{
-	struct mtd_info *mtd = nand_to_mtd(chip);
-	int ret;
-
-	ret = nand_prog_page_begin_op(chip, page, 0, buf, mtd->writesize);
-	if (!ret && oob_required)
-		ret = nand_write_data_op(chip, chip->oob_poi, mtd->oobsize,
-					 false);
-
-	return al_nand_prog_page_finish(chip, ret);
-}
-
-/* Reached by bad-block marking (nand_block_markbad_lowlevel) and OOB writes. */
-static int al_nand_ecc_write_oob(struct nand_chip *chip, int page)
-{
-	struct mtd_info *mtd = nand_to_mtd(chip);
-
-	return al_nand_prog_page_finish(
-		chip, nand_prog_page_begin_op(chip, page, mtd->writesize,
-					      chip->oob_poi, mtd->oobsize));
+	return nand_prog_page_end_op(chip);
 }
 
 /******************************************************************************/
@@ -1094,23 +1076,6 @@ static int al_nand_page_size_convert(unsigned int bytes,
 	}
 
 	return 0;
-}
-
-/*
- * One data-out byte, for the core's SET FEATURES (nand_set_features_op() sends
- * its four parameter bytes through legacy.write_byte). The controller carries
- * the byte in the command entry itself (STATUS_WRITE); write_buf() cannot, as
- * it only moves whole 4-byte words.
- */
-static void al_nand_write_byte(struct nand_chip *chip, u8 byte)
-{
-	struct al_nand_data *nand = to_al_nand(chip);
-
-	al_nand_cmd_single_execute(
-		&nand->nand_obj,
-		AL_NAND_CMD_SEQ_ENTRY(AL_NAND_COMMAND_TYPE_STATUS_WRITE, byte));
-	al_nand_err_set(nand,
-			al_nand_wait_cmd_fifo_empty(nand, "STATUS_WRITE", byte));
 }
 
 /*
@@ -1243,16 +1208,6 @@ static int al_nand_attach_chip(struct nand_chip *chip)
 	if (ret)
 		return ret;
 
-	/* nand_scan_ident() has installed the core's nand_wait() by now; wrap
-	 * it so the error latch is reported at the end of every PROGRAM/ERASE.
-	 * The guard keeps a repeat attach from wrapping the wrapper. */
-	if (WARN_ON(!chip->legacy.waitfunc))
-		return -EINVAL;
-	if (chip->legacy.waitfunc != al_nand_waitfunc) {
-		nand->core_waitfunc = chip->legacy.waitfunc;
-		chip->legacy.waitfunc = al_nand_waitfunc;
-	}
-
 	/* Ready/busy bound from the chip's OWN ONFI parameter page (us), at
 	 * 1.25x the larger of tPROG/tBERS. A non-ONFI chip reports neither and
 	 * keeps the floor. See AL_NAND_RDY_POLL_FLOOR_MS. */
@@ -1314,10 +1269,10 @@ static int al_nand_attach_chip(struct nand_chip *chip)
 		chip->ecc.read_page = al_nand_ecc_read_page;
 		chip->ecc.read_subpage = al_nand_ecc_read_subpage;
 		chip->ecc.write_page = al_nand_ecc_write_page;
-		chip->ecc.read_page_raw = al_nand_ecc_read_page_raw;
-		chip->ecc.write_page_raw = al_nand_ecc_write_page_raw;
-		chip->ecc.read_oob = al_nand_ecc_read_oob;
-		chip->ecc.write_oob = al_nand_ecc_write_oob;
+		chip->ecc.read_page_raw = nand_read_page_raw;
+		chip->ecc.write_page_raw = nand_write_page_raw;
+		chip->ecc.read_oob = nand_read_oob_std;
+		chip->ecc.write_oob = nand_write_oob_std;
 		chip->ecc.strength = req->strength;
 		chip->ecc.size = nand->cw_size;
 		chip->ecc.steps = steps;
@@ -1342,6 +1297,7 @@ static int al_nand_attach_chip(struct nand_chip *chip)
 static const struct nand_controller_ops al_nand_controller_ops = {
 	.attach_chip = al_nand_attach_chip,
 	.setup_interface = al_nand_setup_interface,
+	.exec_op = al_nand_exec_op,
 };
 
 /******************************************************************************/
@@ -1462,7 +1418,6 @@ static int al_nand_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	nand->dev = dev;
-	nand->cache_pos = -1;
 	/* Floor until attach_chip() reads the chip's ONFI tPROG/tBERS; the
 	 * pre-scan RESET below already needs a ready bound. */
 	nand->rdy_poll_ms = AL_NAND_RDY_POLL_FLOOR_MS;
@@ -1547,16 +1502,9 @@ static int al_nand_probe(struct platform_device *pdev)
 	nand_set_flash_node(chip, dev->of_node);
 
 	chip->options = NAND_NO_SUBPAGE_WRITE;
-	chip->legacy.cmd_ctrl = al_nand_cmd_ctrl;
-	chip->legacy.read_byte = al_nand_read_byte;
-	chip->legacy.read_buf = al_nand_read_buf;
-	chip->legacy.write_byte = al_nand_write_byte;
-	chip->legacy.write_buf = al_nand_write_buf;
-	chip->legacy.dev_ready = al_nand_dev_ready;
-	chip->legacy.select_chip = al_nand_select_chip;
 
 	/* Must precede nand_scan(), not be deferred to attach_chip(): ident
-	 * reads the chip ID through read_buf(), which sizes its transfers from
+	 * reads the chip ID through exec_op DATA_IN, which sizes its transfers from
 	 * cw_size, and cw_size comes from ecc_config.messageSize. */
 	ret = al_nand_properties_decode(nand->pbs_base, &nand->dev_props,
 					&nand->ecc_config, &nand->ext_props);
@@ -1641,19 +1589,6 @@ static int al_nand_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(dev, "nand_scan failed: %d\n", ret);
 		goto err_terminate;
-	}
-
-	/*
-	 * The scan reads the ID, the ONFI page and every block's bad-block
-	 * marker through the latching callbacks, none of which report here. A
-	 * poisoned read of 0xff is a GOOD marker, so a latched error means the
-	 * bad-block table may be wrong: do not register a device built on it.
-	 */
-	ret = al_nand_err_report(nand, 0);
-	if (ret) {
-		dev_err(dev, "error during nand_scan: %d, not registering\n",
-			ret);
-		goto err_cleanup;
 	}
 
 	ret = mtd_device_register(mtd, NULL, 0);

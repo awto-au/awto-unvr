@@ -4,7 +4,7 @@
 
 modules/al_nand/al_nand_main.c is #included into tests/c/al_nand_host.c and
 linked with the unmodified al_hal_nand.c. Fake: the kernel
-(tests/c/kshim/kshim_nand.h), the rawnand core (legacy paths copied from v7.3,
+(tests/c/kshim/kshim_nand.h), the rawnand core (exec_op helpers rebuilt from v7.4,
 source lines quoted in the harness), and the registers, via a model that
 retires command-FIFO entries on a virtual microsecond clock and holds the
 device busy for tBERS / tPROG after ERASE2 / PAGEPROG. Each case in
@@ -38,7 +38,6 @@ CASES = [
     "erase_stall_erase2",
     "erase_no_stall",
     "stuck_addr_keeps_short_bound",
-    "waitfunc_runs_core_with_latched_error",
     "reread_failure",
     "reread_blank_page",
     "reread_parityless_page",
@@ -60,6 +59,9 @@ CASES = [
     "write_page_oob_required",
     "ecc_bytes_from_hal",
     "data_out_bound",
+    "exec_op_check_only",
+    "data_in_short_tail",
+    "waitrdy_timeout",
 ]
 
 

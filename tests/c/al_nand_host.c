@@ -5,8 +5,8 @@
  * The REAL al_nand_main.c is #included below and linked against the REAL HAL
  * (al_hal_nand.c, unmodified). Fake: the kernel (tests/c/kshim/kshim_nand.h),
  * the registers (a controller model reacting to the command-FIFO writes), and
- * the rawnand core, whose legacy paths are copied from the v7.3 tree with the
- * source line quoted. The device model is a busy timer: ERASE2 holds the
+ * the rawnand core, whose exec_op helpers are rebuilt from the v7.4 tree with
+ * the source line quoted. The device model is a busy timer: ERASE2 holds the
  * device busy for tBERS, PAGEPROG for tPROG, and a WAIT_FOR_READY entry (or,
  * per scenario, a CMD entry) retires only once it is ready.
  *
@@ -462,203 +462,209 @@ ssize_t simple_read_from_buffer(void *to, size_t count, loff_t *ppos,
 	return n;
 }
 
-/* ------------------------------------------- rawnand core (legacy) ---- */
-/* nand_command_lp(), drivers/mtd/nand/raw/nand_legacy.c:389-478. Only the
- * paths the driver reaches; the final ready wait is nand_wait_ready(). */
-static void fake_wait_ready(struct nand_chip *chip)
-{
-	unsigned long long deadline = k_now_us + 400000;
+/* ------------------------------------------- rawnand core (exec_op) ---- */
+/* The core's helpers build an instruction list and hand it to
+ * controller->ops->exec_op(); instruction layouts follow nand_base.c
+ * (nand_lp_exec_read_page_op, nand_prog_page_begin/end_op, nand_erase_op,
+ * nand_change_{read,write}_column_op, nand_status_op). Timeouts are the
+ * model's tR / tPROG / tBERS rounded up to ms, as the core derives them from
+ * the ONFI parameter page. */
+#define TIMEOUT_TR_MS 1
+#define TIMEOUT_TPROG_MS 1
+#define TIMEOUT_TBERS_MS 13
+#define TIMEOUT_TRST_MS 5
 
-	while (!chip->legacy.dev_ready(chip) && k_now_us < deadline)
-		cond_resched();
+static int fake_exec(struct nand_chip *chip, const struct nand_op_instr *instrs,
+		     unsigned int n)
+{
+	struct nand_operation op = { .cs = 0, .instrs = instrs, .ninstrs = n };
+
+	return chip->controller->ops->exec_op(chip, &op, false);
 }
 
-static void fake_cmdfunc(struct nand_chip *chip, unsigned int command,
-			 int column, int page_addr)
+static void fill_cols(u8 *a, unsigned int col)
 {
-	struct mtd_info *mtd = nand_to_mtd(chip);
-
-	if (command == NAND_CMD_READOOB) {
-		column += mtd->writesize;
-		command = NAND_CMD_READ0;
-	}
-	if (command != (unsigned int)NAND_CMD_NONE)
-		chip->legacy.cmd_ctrl(chip, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
-
-	if (column != -1 || page_addr != -1) {
-		int ctrl = NAND_CTRL_CHANGE | NAND_NCE | NAND_ALE;
-		int eight = command == NAND_CMD_READID || command == NAND_CMD_PARAM ||
-			    command == NAND_CMD_GET_FEATURES || command == NAND_CMD_SET_FEATURES;
-
-		if (column != -1) {
-			chip->legacy.cmd_ctrl(chip, column, ctrl);
-			ctrl &= ~NAND_CTRL_CHANGE;
-			if (!eight)
-				chip->legacy.cmd_ctrl(chip, column >> 8, ctrl);
-		}
-		if (page_addr != -1) {
-			chip->legacy.cmd_ctrl(chip, page_addr, ctrl);
-			chip->legacy.cmd_ctrl(chip, page_addr >> 8, NAND_NCE | NAND_ALE);
-			chip->legacy.cmd_ctrl(chip, page_addr >> 16, NAND_NCE | NAND_ALE);
-		}
-	}
-	chip->legacy.cmd_ctrl(chip, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
-
-	switch (command) {
-	case NAND_CMD_PAGEPROG:
-	case NAND_CMD_ERASE1:
-	case NAND_CMD_ERASE2:
-	case NAND_CMD_SEQIN:
-	case NAND_CMD_STATUS:
-	case NAND_CMD_READID:
-	case NAND_CMD_SET_FEATURES:
-		return;
-	case NAND_CMD_RNDIN:
-		return;
-	case NAND_CMD_RNDOUT:
-		chip->legacy.cmd_ctrl(chip, NAND_CMD_RNDOUTSTART,
-				      NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
-		chip->legacy.cmd_ctrl(chip, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
-		return;
-	case NAND_CMD_READ0:
-		if (column == -1 && page_addr == -1)
-			return;
-		chip->legacy.cmd_ctrl(chip, NAND_CMD_READSTART,
-				      NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
-		chip->legacy.cmd_ctrl(chip, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
-		break;
-	default:
-		break;
-	}
-	k_now_us += 0; /* ndelay(100) */
-	fake_wait_ready(chip);
+	a[0] = col;
+	a[1] = col >> 8;
 }
 
-/* nand_status_op() legacy branch, nand_base.c:1900-1903. */
-static int fake_status_op(struct nand_chip *chip, u8 *status)
+static void fill_rows(u8 *a, unsigned int page)
 {
-	chip->legacy.cmdfunc(chip, NAND_CMD_STATUS, -1, -1);
-	if (status)
-		*status = chip->legacy.read_byte(chip);
-	return 0;
+	a[0] = page;
+	a[1] = page >> 8;
+	a[2] = page >> 16;
 }
 
-/* nand_read_data_op() legacy branch, nand_base.c:2230-2243. */
-static int fake_read_data_op(struct nand_chip *chip, void *buf, unsigned int len,
-			     bool force_8bit)
+/* nand_status_op(), nand_base.c:1880. */
+int nand_status_op(struct nand_chip *chip, u8 *status)
 {
-	if (force_8bit) {
-		u8 *p = buf;
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_STATUS, 0),
+		NAND_OP_8BIT_DATA_IN(1, status, 0),
+	};
 
-		for (unsigned int i = 0; i < len; i++)
-			p[i] = chip->legacy.read_byte(chip);
-	} else {
-		chip->legacy.read_buf(chip, buf, len);
-	}
-	return 0;
+	return fake_exec(chip, instrs, status ? 2 : 1);
 }
 
-/* nand_wait(), nand_legacy.c:533-577: the core's default waitfunc. */
-static int fake_nand_wait(struct nand_chip *chip)
+static int fake_status_check(struct nand_chip *chip)
 {
-	unsigned long long deadline = k_now_us + 400000;
-	u8 status;
-	int ret;
+	u8 status = 0;
+	int ret = nand_status_op(chip, &status);
 
-	ret = fake_status_op(chip, NULL);
 	if (ret)
 		return ret;
-	do {
-		if (chip->legacy.dev_ready(chip))
-			break;
-		cond_resched();
-	} while (k_now_us < deadline);
-
-	ret = fake_read_data_op(chip, &status, sizeof(status), true);
-	if (ret)
-		return ret;
-	return status;
+	return (status & NAND_STATUS_FAIL) ? -EIO : 0;
 }
 
-static void fake_write_byte(struct nand_chip *chip, u8 byte)
+/* nand_reset_op(), nand_base.c:1258. */
+static int fake_reset_op(struct nand_chip *chip)
 {
-	chip->legacy.write_buf(chip, &byte, 1); /* nand_write_byte(), nand_legacy.c:74 */
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_RESET, 0),
+		NAND_OP_WAIT_RDY(TIMEOUT_TRST_MS, 0),
+	};
+
+	return fake_exec(chip, instrs, 2);
 }
 
-/* nand_erase_op() legacy branch, nand_base.c:1989-1999. */
+/* nand_erase_op(), nand_base.c:1941. */
 int nand_erase_op(struct nand_chip *chip, unsigned int eraseblock)
 {
 	unsigned int page = eraseblock << (18 - chip->page_shift);
+	u8 rows[3];
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_ERASE1, 0),
+		NAND_OP_ADDR(3, rows, 0),
+		NAND_OP_CMD(NAND_CMD_ERASE2, 0),
+		NAND_OP_WAIT_RDY(TIMEOUT_TBERS_MS, 0),
+	};
 	int ret;
-	u8 status;
 
-	chip->legacy.cmdfunc(chip, NAND_CMD_ERASE1, -1, page);
-	chip->legacy.cmdfunc(chip, NAND_CMD_ERASE2, -1, -1);
-	ret = chip->legacy.waitfunc(chip);
-	if (ret < 0)
+	fill_rows(rows, page);
+	ret = fake_exec(chip, instrs, 4);
+	if (ret)
 		return ret;
-	status = ret;
-	if (status & NAND_STATUS_FAIL)
-		return -EIO;
-	return 0;
+	return fake_status_check(chip);
 }
 
-/* nand_read_page_op / nand_read_oob_op legacy branches, nand_base.c:1362, 1520. */
+/* nand_read_page_op() large-page exec branch, nand_base.c:1170-1216. */
 int nand_read_page_op(struct nand_chip *chip, unsigned int page, unsigned int off,
 		      void *buf, unsigned int len)
 {
-	chip->legacy.cmdfunc(chip, NAND_CMD_READ0, off, page);
-	if (len)
-		chip->legacy.read_buf(chip, buf, len);
-	return 0;
+	u8 addrs[5];
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_READ0, 0),
+		NAND_OP_ADDR(5, addrs, 0),
+		NAND_OP_CMD(NAND_CMD_READSTART, 0),
+		NAND_OP_WAIT_RDY(TIMEOUT_TR_MS, 0),
+		NAND_OP_DATA_IN(len, buf, 0),
+	};
+
+	fill_cols(addrs, off);
+	fill_rows(addrs + 2, page);
+	return fake_exec(chip, instrs, len ? 5 : 4);
 }
 
 int nand_read_oob_op(struct nand_chip *chip, unsigned int page, unsigned int off,
 		     void *buf, unsigned int len)
 {
-	chip->legacy.cmdfunc(chip, NAND_CMD_READOOB, off, page);
-	if (len)
-		chip->legacy.read_buf(chip, buf, len);
-	return 0;
+	return nand_read_page_op(chip, page, chip->mtd.writesize + off, buf, len);
 }
 
-/* nand_prog_page_begin_op / _end_op legacy branches, nand_base.c:1626, 1659-1667. */
+/* nand_change_read_column_op(), nand_base.c:1584. */
+int nand_change_read_column_op(struct nand_chip *chip, unsigned int off, void *buf,
+			       unsigned int len, bool force_8bit)
+{
+	u8 addrs[2];
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_RNDOUT, 0),
+		NAND_OP_ADDR(2, addrs, 0),
+		NAND_OP_CMD(NAND_CMD_RNDOUTSTART, 0),
+		NAND_OP_DATA_IN(len, buf, 0),
+	};
+
+	fill_cols(addrs, off);
+	instrs[3].ctx.data.force_8bit = force_8bit;
+	return fake_exec(chip, instrs, 4);
+}
+
+/* nand_prog_page_begin_op(), nand_base.c:1622. */
 int nand_prog_page_begin_op(struct nand_chip *chip, unsigned int page,
 			    unsigned int off, const void *buf, unsigned int len)
 {
-	chip->legacy.cmdfunc(chip, NAND_CMD_SEQIN, off, page);
-	if (buf)
-		chip->legacy.write_buf(chip, buf, len);
-	return 0;
+	u8 addrs[5];
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_SEQIN, 0),
+		NAND_OP_ADDR(5, addrs, 0),
+		NAND_OP_DATA_OUT(len, buf, 0),
+	};
+
+	fill_cols(addrs, off);
+	fill_rows(addrs + 2, page);
+	return fake_exec(chip, instrs, len ? 3 : 2);
 }
 
+/* nand_prog_page_end_op(), nand_base.c:1700. */
 int nand_prog_page_end_op(struct nand_chip *chip)
 {
-	int ret;
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_PAGEPROG, 0),
+		NAND_OP_WAIT_RDY(TIMEOUT_TPROG_MS, 0),
+	};
+	int ret = fake_exec(chip, instrs, 2);
 
-	chip->legacy.cmdfunc(chip, NAND_CMD_PAGEPROG, -1, -1);
-	ret = chip->legacy.waitfunc(chip);
-	if (ret < 0)
+	if (ret)
 		return ret;
-	return (ret & NAND_STATUS_FAIL) ? -EIO : 0;
+	return fake_status_check(chip);
 }
 
-/* nand_write_data_op() legacy branch, nand_base.c:2282-2290. */
+/* nand_change_write_column_op(), nand_base.c:1751. */
+int nand_change_write_column_op(struct nand_chip *chip, unsigned int off,
+				const void *buf, unsigned int len, bool force_8bit)
+{
+	u8 addrs[2];
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_RNDIN, 0),
+		NAND_OP_ADDR(2, addrs, 0),
+		NAND_OP_DATA_OUT(len, buf, 0),
+	};
+
+	fill_cols(addrs, off);
+	instrs[2].ctx.data.force_8bit = force_8bit;
+	return fake_exec(chip, instrs, len ? 3 : 2);
+}
+
 int nand_write_data_op(struct nand_chip *chip, const void *buf, unsigned int len,
 		       bool force_8bit)
 {
-	if (force_8bit) {
-		const u8 *p = buf;
+	struct nand_op_instr instrs[] = { NAND_OP_DATA_OUT(len, buf, 0) };
 
-		for (unsigned int i = 0; i < len; i++)
-			chip->legacy.write_byte(chip, p[i]);
-	} else {
-		chip->legacy.write_buf(chip, buf, len);
-	}
-	return 0;
+	instrs[0].ctx.data.force_8bit = force_8bit;
+	return fake_exec(chip, instrs, 1);
 }
 
-/* nand_read_page_raw(), nand_base.c:3548-3565; nand_read_oob_std(), :3629. */
+static int fake_read_data_op(struct nand_chip *chip, void *buf, unsigned int len,
+			     bool force_8bit)
+{
+	struct nand_op_instr instrs[] = { NAND_OP_DATA_IN(len, buf, 0) };
+
+	instrs[0].ctx.data.force_8bit = force_8bit;
+	return fake_exec(chip, instrs, 1);
+}
+
+/* nand_readid_op(), nand_base.c:1806. */
+static int fake_readid_op(struct nand_chip *chip, u8 addr, void *buf, unsigned int len)
+{
+	struct nand_op_instr instrs[] = {
+		NAND_OP_CMD(NAND_CMD_READID, 0),
+		NAND_OP_ADDR(1, &addr, 0),
+		NAND_OP_8BIT_DATA_IN(len, buf, 0),
+	};
+
+	return fake_exec(chip, instrs, 3);
+}
+
+/* nand_read_page_raw() / nand_write_page_raw() / oob_std, nand_base.c:3548-3680. */
 int nand_read_page_raw(struct nand_chip *chip, u8 *buf, int oob_required, int page)
 {
 	struct mtd_info *mtd = nand_to_mtd(chip);
@@ -671,11 +677,34 @@ int nand_read_page_raw(struct nand_chip *chip, u8 *buf, int oob_required, int pa
 	return ret;
 }
 
+int nand_write_page_raw(struct nand_chip *chip, const u8 *buf, int oob_required, int page)
+{
+	struct mtd_info *mtd = nand_to_mtd(chip);
+	int ret = nand_prog_page_begin_op(chip, page, 0, buf, mtd->writesize);
+
+	if (!ret && oob_required)
+		ret = nand_write_data_op(chip, chip->oob_poi, mtd->oobsize, false);
+	if (ret)
+		return ret;
+	return nand_prog_page_end_op(chip);
+}
+
 int nand_read_oob_std(struct nand_chip *chip, int page)
 {
 	struct mtd_info *mtd = nand_to_mtd(chip);
 
 	return nand_read_oob_op(chip, page, 0, chip->oob_poi, mtd->oobsize);
+}
+
+int nand_write_oob_std(struct nand_chip *chip, int page)
+{
+	struct mtd_info *mtd = nand_to_mtd(chip);
+	int ret = nand_prog_page_begin_op(chip, page, mtd->writesize, chip->oob_poi,
+					  mtd->oobsize);
+
+	if (ret)
+		return ret;
+	return nand_prog_page_end_op(chip);
 }
 
 /* nand_check_erased_buf / nand_check_erased_ecc_chunk, drivers/mtd/nand/core.c:
@@ -735,13 +764,6 @@ int nand_scan(struct nand_chip *chip, unsigned int max_chips)
 	u8 param[ONFI_SUBFEATURE_PARAM_LEN] = { 0 };
 	int mode, ret;
 
-	if (!chip->legacy.cmdfunc)
-		chip->legacy.cmdfunc = fake_cmdfunc;
-	if (!chip->legacy.waitfunc)
-		chip->legacy.waitfunc = fake_nand_wait;
-	if (!chip->legacy.write_byte)
-		chip->legacy.write_byte = fake_write_byte;
-
 	mtd->writesize = 4096;
 	mtd->oobsize = 224;
 	mtd->erasesize = 256 * 1024;
@@ -757,7 +779,9 @@ int nand_scan(struct nand_chip *chip, unsigned int max_chips)
 		if (ret)
 			return ret;
 	}
-	chip->legacy.cmdfunc(chip, NAND_CMD_RESET, -1, -1);
+	ret = fake_reset_op(chip);
+	if (ret)
+		return ret;
 
 	ret = ops->attach_chip(chip);
 	if (ret)
@@ -777,21 +801,34 @@ int nand_scan(struct nand_chip *chip, unsigned int max_chips)
 		return -EOPNOTSUPP;
 
 	param[0] = iface_cfg.timings.mode | ONFI_DATA_INTERFACE_SDR;
-	chip->legacy.cmdfunc(chip, NAND_CMD_SET_FEATURES, ONFI_FEATURE_ADDR_TIMING_MODE, -1);
-	for (int i = 0; i < ONFI_SUBFEATURE_PARAM_LEN; i++)
-		chip->legacy.write_byte(chip, param[i]);
-	ret = chip->legacy.waitfunc(chip);
-	if (ret < 0 || (ret & NAND_STATUS_FAIL))
-		return ret < 0 ? ret : -EIO;
+	{
+		u8 feat = ONFI_FEATURE_ADDR_TIMING_MODE;
+		struct nand_op_instr set[] = {
+			NAND_OP_CMD(NAND_CMD_SET_FEATURES, 0),
+			NAND_OP_ADDR(1, &feat, 0),
+			NAND_OP_8BIT_DATA_OUT(ONFI_SUBFEATURE_PARAM_LEN, param, 0),
+			NAND_OP_WAIT_RDY(TIMEOUT_TRST_MS, 0),
+		};
+		struct nand_op_instr get[] = {
+			NAND_OP_CMD(NAND_CMD_GET_FEATURES, 0),
+			NAND_OP_ADDR(1, &feat, 0),
+			NAND_OP_WAIT_RDY(TIMEOUT_TRST_MS, 0),
+			NAND_OP_8BIT_DATA_IN(ONFI_SUBFEATURE_PARAM_LEN, param, 0),
+		};
 
-	ret = ops->setup_interface(chip, 0, chip->best_interface_config);
-	if (ret)
-		return ret;
+		ret = fake_exec(chip, set, 4);
+		if (ret)
+			return ret;
 
-	memset(param, 0, sizeof(param));
-	chip->legacy.cmdfunc(chip, NAND_CMD_GET_FEATURES, ONFI_FEATURE_ADDR_TIMING_MODE, -1);
-	for (int i = 0; i < ONFI_SUBFEATURE_PARAM_LEN; i++)
-		param[i] = chip->legacy.read_byte(chip);
+		ret = ops->setup_interface(chip, 0, chip->best_interface_config);
+		if (ret)
+			return ret;
+
+		memset(param, 0, sizeof(param));
+		ret = fake_exec(chip, get, 4);
+		if (ret)
+			return ret;
+	}
 	if (param[0] != (iface_cfg.timings.mode | ONFI_DATA_INTERFACE_SDR)) {
 		k_log("WARN", "timing mode %u not acknowledged by the chip",
 		      iface_cfg.timings.mode);
@@ -868,7 +905,7 @@ static int t_probe_sanity(void)
 	if (ret)
 		return 1;
 	bind();
-	CHECK(chip->legacy.waitfunc == al_nand_waitfunc, "waitfunc is wrapped");
+	CHECK(chip->controller->ops->exec_op == al_nand_exec_op, "exec_op is installed");
 	CHECK(nand->rdy_poll_ms == 13, "ready bound derived from ONFI: 13 ms");
 	return 0;
 }
@@ -897,8 +934,6 @@ static void erase_case(enum stall stall, const char *name)
 	CHECK(k_err_count == 0, m);
 	snprintf(m, sizeof(m), "%s: device ready when erase returns (tBERS not abandoned)", name);
 	CHECK(k_now_us >= ctl.busy_until_us, m);
-	snprintf(m, sizeof(m), "%s: latch clear afterwards", name);
-	CHECK(nand->op_err == 0, m);
 	snprintf(m, sizeof(m), "%s: took %llu us, bounded by the ready bound", name, k_now_us - t0);
 	CHECK(k_now_us - t0 < 20000, m);
 }
@@ -911,6 +946,7 @@ static int t_erase_no_stall(void) { erase_case(STALL_NONE, "no stall"); return 0
 static int t_stuck_addr_keeps_short_bound(void)
 {
 	unsigned long long t0;
+	u8 id[4];
 	int ret;
 
 	if (do_probe())
@@ -920,32 +956,11 @@ static int t_stuck_addr_keeps_short_bound(void)
 	ctl.stuck_addr = 1;
 	k_err_count = 0;
 	t0 = k_now_us;
-	chip->legacy.cmdfunc(chip, NAND_CMD_READID, 0, -1);
+	ret = fake_readid_op(chip, 0, id, sizeof(id));
 	quiet = 0;
-	ret = nand->op_err;
 
-	CHECK(ret == -ETIMEDOUT, "stuck ADDRESS entry latches -ETIMEDOUT");
+	CHECK(ret == -ETIMEDOUT, "stuck ADDRESS entry returns -ETIMEDOUT");
 	CHECK(k_now_us - t0 < 200, "...within ~64 us, not the 13 ms ready bound");
-	nand->op_err = 0;
-	return 0;
-}
-
-/* #302: a latched error must still let core waitfunc wait the device out. */
-static int t_waitfunc_runs_core_with_latched_error(void)
-{
-	int ret;
-
-	if (do_probe())
-		return 1;
-	bind();
-	chip->legacy.cmdfunc(chip, NAND_CMD_ERASE1, -1, 0);
-	chip->legacy.cmdfunc(chip, NAND_CMD_ERASE2, -1, -1);
-	al_nand_err_set(nand, -EIO);
-	ret = chip->legacy.waitfunc(chip);
-
-	CHECK(ret == -EIO, "the latched error is reported");
-	CHECK(k_now_us >= ctl.busy_until_us, "...after the device finished (core waitfunc ran)");
-	CHECK(nand->op_err == 0, "...and the latch is cleared");
 	return 0;
 }
 
@@ -974,8 +989,6 @@ static void reread_case(int fail_reread, int page_byte, int expect_ret_neg,
 	snprintf(m, sizeof(m), "%s: ecc_stats.failed == %u (got %u)", name, expect_failed,
 		 chip->mtd.ecc_stats.failed);
 	CHECK(chip->mtd.ecc_stats.failed == expect_failed, m);
-	snprintf(m, sizeof(m), "%s: latch does not leak into the next page", name);
-	CHECK(nand->op_err == 0, m);
 }
 
 static int t_reread_failure(void)
@@ -1014,7 +1027,7 @@ static int t_inject_reread_fails_read(void)
 	CHECK(chip->mtd.ecc_stats.failed == 0, "...not counted as an ECC failure");
 	CHECK(nand->inject_fired == 1 && atomic_read(&nand->inject_irq_timeout) == 0,
 	      "...one injection consumed and counted");
-	CHECK(nand->op_err == 0 && !nand->in_reread, "...latch and scope flag clear");
+	CHECK(!nand->in_reread, "...scope flag clear");
 
 	ctl.page_data_byte = 0x5a;
 	CHECK(al_nand_ecc_read_page(chip, buf, 0, 8) == 0 && buf[0] == 0x5a &&
@@ -1028,6 +1041,7 @@ static int t_inject_scope(void)
 {
 	u8 buf[4096];
 	u8 b;
+	int ret;
 
 	if (do_probe())
 		return 1;
@@ -1036,9 +1050,8 @@ static int t_inject_scope(void)
 	ctl.page_data_byte = 0x5a;
 	CHECK(al_nand_ecc_read_page(chip, buf, 0, 7) == 0 && buf[0] == 0x5a,
 	      "reread scope: a clean ECC read is not injected");
-	chip->legacy.cmdfunc(chip, NAND_CMD_STATUS, -1, -1);
-	b = chip->legacy.read_byte(chip);
-	CHECK(b != AL_NAND_READ_POISON && nand->op_err == 0,
+	b = 0;
+	CHECK(nand_status_op(chip, &b) == 0 && b != AL_NAND_READ_POISON,
 	      "reread scope: a status read is not injected");
 	CHECK(atomic_read(&nand->inject_irq_timeout) == 1 && nand->inject_fired == 0,
 	      "...count untouched");
@@ -1046,12 +1059,11 @@ static int t_inject_scope(void)
 	CHECK(al_nand_inject_on_set(nand, "any\n") == 0 && nand->inject_any,
 	      "inject_on=any accepted");
 	quiet = 1;
-	chip->legacy.cmdfunc(chip, NAND_CMD_STATUS, -1, -1);
-	b = chip->legacy.read_byte(chip);
+	b = 0;
+	ret = nand_status_op(chip, &b);
 	quiet = 0;
-	CHECK(b == AL_NAND_READ_POISON && nand->op_err == -ETIMEDOUT,
-	      "any scope: the status read is poisoned and latches -ETIMEDOUT");
-	nand->op_err = 0;
+	CHECK(b == AL_NAND_READ_POISON && ret == -ETIMEDOUT,
+	      "any scope: the status read is poisoned and returns -ETIMEDOUT");
 	CHECK(al_nand_inject_on_set(nand, "bogus") == -EINVAL && nand->inject_any,
 	      "an unknown scope is refused and changes nothing");
 	return 0;
@@ -1210,44 +1222,47 @@ static int t_setup_interface_programs_controller(void)
 
 static int t_write_byte_is_a_data_cycle(void)
 {
+	u8 b = 0x5a;
+
 	if (do_probe())
 		return 1;
 	bind();
-	chip->legacy.write_byte(chip, 0x5a);
+	CHECK(nand_write_data_op(chip, &b, 1, true) == 0, "force_8bit data-out succeeds");
 	CHECK(ctl.cmd_log[ctl.ncmd - 1] ==
 		      AL_NAND_CMD_SEQ_ENTRY(AL_NAND_COMMAND_TYPE_STATUS_WRITE, 0x5a),
-	      "write_byte() emits one STATUS_WRITE entry carrying the byte");
-	CHECK(nand->op_err == 0, "...and drains cleanly");
+	      "force_8bit data-out emits one STATUS_WRITE entry carrying the byte");
 	return 0;
 }
 
 /* #303: the ISR and the waiter both read-modify-write nfc_int_en. */
 static int t_int_en_rmw_is_locked(void)
 {
+	u8 b;
+	int ret;
+
 	if (do_probe())
 		return 1;
 	bind();
 	ctl.read_delay_us = 30; /* the ISR path: the bit rises after the wait starts */
 	ctl.int_en_writes = ctl.int_en_unlocked = 0;
-	chip->legacy.cmdfunc(chip, NAND_CMD_STATUS, -1, -1);
-	(void)chip->legacy.read_byte(chip);
+	ret = nand_status_op(chip, &b);
 
 	CHECK(ctl.int_en_writes >= 2, "the wait enabled and disabled nfc_int_en");
 	CHECK(ctl.int_en_unlocked == 0, "every nfc_int_en update ran under a lock");
 	CHECK(ctl.isr_calls >= 1, "the interrupt was taken");
-	CHECK(nand->op_err == 0, "the interrupt-driven read succeeded");
+	CHECK(ret == 0, "the interrupt-driven read succeeded");
 	return 0;
 }
 
 static int t_wait_leaves_nothing_armed(void)
 {
 	uint32_t en;
+	u8 b;
 
 	if (do_probe())
 		return 1;
 	bind();
-	chip->legacy.cmdfunc(chip, NAND_CMD_STATUS, -1, -1);
-	(void)chip->legacy.read_byte(chip); /* data already there: no interrupt needed */
+	(void)nand_status_op(chip, &b); /* data already there: no interrupt needed */
 	en = *(uint32_t *)(ctl.regs + REG(nfc_int_en));
 
 	CHECK(en == 0, "no interrupt bit stays enabled after a successful wait");
@@ -1409,8 +1424,6 @@ static void data_out_case(unsigned int mode, unsigned int ns_per_byte, int expec
 	CHECK(expect_ok ? ret == 0 : ret == -ETIMEDOUT, m);
 	snprintf(m, sizeof(m), "%s: %d errors logged", name, k_err_count);
 	CHECK(expect_ok ? k_err_count == 0 : k_err_count >= 1, m);
-	snprintf(m, sizeof(m), "%s: latch clear afterwards", name);
-	CHECK(nand->op_err == 0, m);
 }
 
 static int t_data_out_bound(void)
@@ -1436,6 +1449,82 @@ static int t_data_out_bound(void)
 	return 0;
 }
 
+/* #268: exec_op refuses what nothing here drives, without touching hardware. */
+static int t_exec_op_check_only(void)
+{
+	const struct nand_controller_ops *ops;
+	u8 buf[8], a = 0;
+	int n;
+
+	if (do_probe())
+		return 1;
+	bind();
+	ops = chip->controller->ops;
+	n = ctl.ncmd;
+	{
+		struct nand_op_instr cache[] = { NAND_OP_CMD(NAND_CMD_READCACHESEQ, 0) };
+		struct nand_op_instr bare[] = { NAND_OP_DATA_IN(4, buf, 0) };
+		struct nand_op_instr odd[] = { NAND_OP_DATA_OUT(3, buf, 0) };
+		struct nand_op_instr odd8[] = { NAND_OP_8BIT_DATA_OUT(3, buf, 0) };
+		struct nand_op_instr ok[] = {
+			NAND_OP_CMD(NAND_CMD_READID, 0), NAND_OP_ADDR(1, &a, 0),
+			NAND_OP_8BIT_DATA_IN(4, buf, 0),
+		};
+		struct nand_operation o;
+
+		o = (struct nand_operation){ .instrs = cache, .ninstrs = 1 };
+		CHECK(ops->exec_op(chip, &o, true) == -ENOTSUPP, "sequential cache read refused");
+		o = (struct nand_operation){ .instrs = bare, .ninstrs = 1 };
+		CHECK(ops->exec_op(chip, &o, true) == -ENOTSUPP, "bare data read (probe) refused");
+		o = (struct nand_operation){ .instrs = odd, .ninstrs = 1 };
+		CHECK(ops->exec_op(chip, &o, true) == -ENOTSUPP, "unaligned 16-bit data-out refused");
+		o = (struct nand_operation){ .instrs = odd8, .ninstrs = 1 };
+		CHECK(ops->exec_op(chip, &o, true) == 0, "force_8bit data-out of any length accepted");
+		o = (struct nand_operation){ .instrs = ok, .ninstrs = 3 };
+		CHECK(ops->exec_op(chip, &o, true) == 0, "READID shape accepted");
+	}
+	CHECK(ctl.ncmd == n, "check_only reached no hardware");
+	return 0;
+}
+
+/* #268: a DATA_IN that is not a whole number of words returns exactly len bytes. */
+static int t_data_in_short_tail(void)
+{
+	u8 buf[8];
+
+	if (do_probe())
+		return 1;
+	bind();
+	ctl.page_data_byte = 0x5a;
+	memset(buf, 0, sizeof(buf));
+	CHECK(nand_read_page_op(chip, 3, 0, buf, 6) == 0, "6-byte page read succeeds");
+	CHECK(buf[0] == 0x5a && buf[5] == 0x5a && buf[6] == 0 && buf[7] == 0,
+	      "...exactly 6 bytes written");
+	return 0;
+}
+
+/* #268: WAITRDY is bounded by the core's timeout_ms and names the expiry. */
+static int t_waitrdy_timeout(void)
+{
+	struct nand_op_instr w[] = { NAND_OP_WAIT_RDY(2, 0) };
+	unsigned long long t0;
+	int ret;
+
+	if (do_probe())
+		return 1;
+	bind();
+	ctl.busy_until_us = k_now_us + 1000000;
+	t0 = k_now_us;
+	k_err_count = 0;
+	quiet = 1;
+	ret = fake_exec(chip, w, 1);
+	quiet = 0;
+	CHECK(ret == -ETIMEDOUT, "a device that stays busy returns -ETIMEDOUT");
+	CHECK(k_err_count == 1, "...and logs it once");
+	CHECK(k_now_us - t0 < 5000, "...at the 2 ms limit, not the 1 s busy time");
+	return 0;
+}
+
 static const struct {
 	const char *name;
 	int (*fn)(void);
@@ -1445,7 +1534,6 @@ static const struct {
 	{ "erase_stall_erase2", t_erase_stall_erase2 },
 	{ "erase_no_stall", t_erase_no_stall },
 	{ "stuck_addr_keeps_short_bound", t_stuck_addr_keeps_short_bound },
-	{ "waitfunc_runs_core_with_latched_error", t_waitfunc_runs_core_with_latched_error },
 	{ "reread_failure", t_reread_failure },
 	{ "reread_blank_page", t_reread_blank_page },
 	{ "reread_parityless_page", t_reread_parityless_page },
@@ -1467,6 +1555,9 @@ static const struct {
 	{ "write_page_oob_required", t_write_page_oob_required },
 	{ "ecc_bytes_from_hal", t_ecc_bytes_from_hal },
 	{ "data_out_bound", t_data_out_bound },
+	{ "exec_op_check_only", t_exec_op_check_only },
+	{ "data_in_short_tail", t_data_in_short_tail },
+	{ "waitrdy_timeout", t_waitrdy_timeout },
 };
 
 int main(int argc, char **argv)

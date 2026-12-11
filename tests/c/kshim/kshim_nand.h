@@ -242,6 +242,8 @@ int mtd_device_unregister(struct mtd_info *m);
 #define NAND_CMD_RESET		0xff
 #define NAND_CMD_READSTART	0x30
 #define NAND_CMD_RNDOUTSTART	0xE0
+#define NAND_CMD_READCACHESEQ	0x31
+#define NAND_CMD_READCACHEEND	0x3f
 #define NAND_CMD_NONE		-1
 #define NAND_NCE		0x01
 #define NAND_CLE		0x02
@@ -289,8 +291,51 @@ struct nand_parameters {
 };
 
 struct nand_chip;
+
+/* include/linux/mtd/rawnand.h: the exec_op instruction list. */
+enum nand_op_instr_type {
+	NAND_OP_CMD_INSTR,
+	NAND_OP_ADDR_INSTR,
+	NAND_OP_DATA_IN_INSTR,
+	NAND_OP_DATA_OUT_INSTR,
+	NAND_OP_WAITRDY_INSTR,
+};
+struct nand_op_instr {
+	enum nand_op_instr_type type;
+	union {
+		struct { u8 opcode; } cmd;
+		struct { unsigned int naddrs; const u8 *addrs; } addr;
+		struct {
+			unsigned int len;
+			union { void *in; const void *out; } buf;
+			bool force_8bit;
+		} data;
+		struct { unsigned int timeout_ms; } waitrdy;
+	} ctx;
+	unsigned int delay_ns;
+};
+struct nand_operation {
+	unsigned int cs;
+	const struct nand_op_instr *instrs;
+	unsigned int ninstrs;
+};
+#define NAND_OP_CMD(id, ns) { .type = NAND_OP_CMD_INSTR, .ctx.cmd.opcode = id, .delay_ns = ns }
+#define NAND_OP_ADDR(ncycles, cycles, ns) \
+	{ .type = NAND_OP_ADDR_INSTR, .ctx.addr = { .naddrs = ncycles, .addrs = cycles }, .delay_ns = ns }
+#define NAND_OP_DATA_IN(l, b, ns) \
+	{ .type = NAND_OP_DATA_IN_INSTR, .ctx.data = { .len = l, .buf.in = b, .force_8bit = false }, .delay_ns = ns }
+#define NAND_OP_8BIT_DATA_IN(l, b, ns) \
+	{ .type = NAND_OP_DATA_IN_INSTR, .ctx.data = { .len = l, .buf.in = b, .force_8bit = true }, .delay_ns = ns }
+#define NAND_OP_DATA_OUT(l, b, ns) \
+	{ .type = NAND_OP_DATA_OUT_INSTR, .ctx.data = { .len = l, .buf.out = b, .force_8bit = false }, .delay_ns = ns }
+#define NAND_OP_8BIT_DATA_OUT(l, b, ns) \
+	{ .type = NAND_OP_DATA_OUT_INSTR, .ctx.data = { .len = l, .buf.out = b, .force_8bit = true }, .delay_ns = ns }
+#define NAND_OP_WAIT_RDY(tout_ms, ns) \
+	{ .type = NAND_OP_WAITRDY_INSTR, .ctx.waitrdy.timeout_ms = tout_ms, .delay_ns = ns }
+
 struct nand_controller_ops {
 	int (*attach_chip)(struct nand_chip *chip);
+	int (*exec_op)(struct nand_chip *chip, const struct nand_operation *op, bool check_only);
 	int (*setup_interface)(struct nand_chip *chip, int chipnr,
 			       const struct nand_interface_config *conf);
 };
@@ -319,19 +364,6 @@ struct nand_chip {
 	unsigned int options;
 	int page_shift, chip_shift;
 	u8 *oob_poi;
-	struct {
-		void (*cmd_ctrl)(struct nand_chip *chip, int dat, unsigned int ctrl);
-		void (*cmdfunc)(struct nand_chip *chip, unsigned int command, int column, int page_addr);
-		int (*waitfunc)(struct nand_chip *chip);
-		u8 (*read_byte)(struct nand_chip *chip);
-		void (*write_byte)(struct nand_chip *chip, u8 byte);
-		void (*read_buf)(struct nand_chip *chip, u8 *buf, int len);
-		void (*write_buf)(struct nand_chip *chip, const u8 *buf, int len);
-		int (*dev_ready)(struct nand_chip *chip);
-		void (*select_chip)(struct nand_chip *chip, int cs);
-		int (*set_features)(struct nand_chip *chip, int addr, u8 *p);
-		int (*get_features)(struct nand_chip *chip, int addr, u8 *p);
-	} legacy;
 };
 static inline struct mtd_info *nand_to_mtd(struct nand_chip *c) { return &c->mtd; }
 static inline struct nand_chip *mtd_to_nand(struct mtd_info *m) { return container_of(m, struct nand_chip, mtd); }
@@ -348,8 +380,13 @@ int nand_read_oob_op(struct nand_chip *chip, unsigned int page, unsigned int off
 int nand_prog_page_begin_op(struct nand_chip *chip, unsigned int page, unsigned int off, const void *buf, unsigned int len);
 int nand_prog_page_end_op(struct nand_chip *chip);
 int nand_write_data_op(struct nand_chip *chip, const void *buf, unsigned int len, bool force_8bit);
+int nand_change_read_column_op(struct nand_chip *chip, unsigned int off, void *buf, unsigned int len, bool force_8bit);
+int nand_change_write_column_op(struct nand_chip *chip, unsigned int off, const void *buf, unsigned int len, bool force_8bit);
+int nand_status_op(struct nand_chip *chip, u8 *status);
 int nand_read_page_raw(struct nand_chip *chip, u8 *buf, int oob_required, int page);
+int nand_write_page_raw(struct nand_chip *chip, const u8 *buf, int oob_required, int page);
 int nand_read_oob_std(struct nand_chip *chip, int page);
+int nand_write_oob_std(struct nand_chip *chip, int page);
 int nand_check_erased_ecc_chunk(void *data, int datalen, void *ecc, int ecclen,
 				void *extraoob, int extraooblen, int bitflips_threshold);
 
