@@ -34,6 +34,36 @@ DEFAULT = "2000/2133/4,3"  # docs/improvements-over-stock.md: cpu_mhz=2000 l2_la
 LOAD_RUN_CAP_S = 60
 
 
+# awto-uboot cpu_mhz allowed values (uboot-port/board/annapurna/alpine/al_cpupll.c).
+CPU_OK = (1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600, 2700)
+# wait-for-boot own default is 300 s (1.5x slowest observed boot).
+WAIT_CAP_S = 330
+
+
+def validate(cfg: str) -> None:
+    cpu, ddr, *l2 = cfg.split("/")
+    if int(cpu) not in CPU_OK:
+        sys.exit(f"config {cfg}: cpu {cpu} not in {CPU_OK}")
+    if l2 and not re.fullmatch(r"[2-8],[2-5]", l2[0]):
+        sys.exit(f"config {cfg}: l2 '{l2[0]}' must be D,T")
+
+
+def applied(cfg: str, pos: int) -> bool:
+    """The boot after set_config really ran cfg: read awto-uboot's cpupll lines."""
+    cpu, _ddr, *l2 = cfg.split("/")
+    with CONSOLE.open("rb") as fh:
+        fh.seek(pos)
+        txt = fh.read().decode(errors="replace")
+    if int(cpu) != 1700 and f"-> {cpu} MHz" not in txt:
+        return False
+    if int(cpu) == 1700 and "MHz, lock" in txt:
+        return False
+    if l2:
+        d, t = l2[0].split(",")
+        return "now L2CTLR" in txt and f"data {d}+0 tag {t}+0" in txt
+    return True
+
+
 def dev(*args: str, cap: int = 600) -> int:
     r = subprocess.run(DEV + list(args), capture_output=True, text=True, timeout=cap)
     log(f"dev.py {' '.join(args)} -> rc {r.returncode}")
@@ -54,6 +84,7 @@ def console_pos() -> int:
 
 def set_config(cfg: str) -> bool:
     """cfg = cpu/ddr[/l2] e.g. 2000/2133/5,5; cpu 1700 and ddr 1866 mean stock."""
+    dev("wait-for-boot", cap=WAIT_CAP_S)
     cpu, ddr, *l2 = cfg.split("/")
     cpu_args = ["stock"] if cpu == "1700" else [cpu]
     if l2:
@@ -67,27 +98,44 @@ def set_config(cfg: str) -> bool:
 def run_config(cfg: str, cycles: int, load_min: int) -> dict:
     log(f"=== config {cfg} ===")
     t0 = time.monotonic()
+    pos = console_pos()
     ok = set_config(cfg)
-    pos = (
-        console_pos()
-    )  # after the reboot: a panic of the previous boot is not this config's
+    if not ok:
+        log("set_config failed, retrying once")
+        ok = set_config(cfg)
+    dev("wait-for-boot", cap=WAIT_CAP_S)
+    verified = ok and applied(cfg, pos)
+    pos = console_pos()  # panics of the previous boot are not this config's
+    if not verified:
+        res = {
+            "config": cfg,
+            "verified": False,
+            "note": "config did not apply, arm skipped",
+        }
+        log(f"result {res}")
+        return res
     back = dev("reboot-loop", "-n", str(cycles), cap=cycles * 200) == 0
-    runs = 0
+    runs = failed = 0
     load_end = time.monotonic() + load_min * 60
     while time.monotonic() < load_end:
         runs += 1
-        dev(
+        rc = dev(
             "overhead-bench",
             "run",
             f"ab-{cfg.replace('/', '-')}-{runs}",
             "net-rx4,hdd,usb",
             cap=LOAD_RUN_CAP_S * 3,
         )
+        if rc != 0:  # box down (panic): wait for it instead of spinning
+            failed += 1
+            if dev("wait-for-boot", cap=WAIT_CAP_S) != 0:
+                break
     res = {
         "config": cfg,
-        "set_ok": ok,
+        "verified": True,
         "cycles_back": back,
-        "load_runs": runs,
+        "load_runs_ok": runs - failed,
+        "load_runs_failed": failed,
         "panics": panics_since(pos),
         "minutes": round((time.monotonic() - t0) / 60, 1),
     }
@@ -102,6 +150,8 @@ def main() -> int:
     ap.add_argument("--load-min", type=int, default=10)
     a = ap.parse_args()
     results = []
+    for cfg in a.configs.split(";"):
+        validate(cfg)
     try:
         for cfg in a.configs.split(";"):
             results.append(run_config(cfg, a.cycles, a.load_min))
@@ -109,9 +159,12 @@ def main() -> int:
         log(f"restoring {DEFAULT}")
         set_config(DEFAULT)
     for r in results:
+        if not r["verified"]:
+            log(f"SUMMARY {r['config']}: NOT APPLIED, no result")
+            continue
         log(
             f"SUMMARY {r['config']}: {r['panics']} panics in {r['minutes']} min "
-            f"({a.cycles} reboot cycles, {r['load_runs']} load runs)"
+            f"({r['load_runs_ok']} load runs ok, {r['load_runs_failed']} failed)"
         )
     return 0
 
