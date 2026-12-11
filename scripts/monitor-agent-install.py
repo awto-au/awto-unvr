@@ -3,7 +3,9 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """Install the LAN-monitor agents on woomera: snmpd (read-only, source-restricted) + syslog forward (#411).
 
-- snmpd: v2c, community `public`, accepted only from the monitor box; IF-MIB + system via net-snmp defaults.
+- snmpd: v2c, house community (secrets `omada.snmp_community`, the one lizard polls with), accepted only from
+  the monitor box; IF-MIB + system via net-snmp defaults. snmpd.conf is root 600 (holds the community).
+- Verify = lizard's Prometheus reports this box's snmp target `up` (awto-terminal hosts/lizard/monitoring.md).
 - syslog: rsyslog forwards everything to the monitor box over UDP, disk-assisted queue so a dead monitor never blocks.
 - Idempotent: files are rewritten only when different; services restarted only on change.
 - The monitor box address comes from the IP registry, not from here (awto-terminal/network/ip-registry.toml).
@@ -15,9 +17,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import time
 import tomllib
+import urllib.parse
+import urllib.request
 from pathlib import Path
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -31,6 +39,17 @@ REGISTRY = Path("/mnt/2tb/git/awto-terminal/network/ip-registry.toml")
 MONITOR_NAME = "lizard-eno1"
 # dnf on a 4 GB arm box over WAN: ~20 MB of rpms; 5x the measured ~20 s.
 DNF_TIMEOUT_S = 100
+SECRETS = Path.home() / ".config/awto/secrets.yaml"
+PROM_PORT = 9090
+# lizard scrapes every 60 s with a 20 s timeout: a fixed agent shows up within 80 s; 1.25x.
+PROM_WAIT_S = 100
+PROM_POLL_S = 5
+# One LAN HTTP query to Prometheus: ~10 ms; 5 s = a dead monitor, not a slow one.
+HTTP_TIMEOUT_S = 5
+
+
+def community() -> str:
+    return yaml.safe_load(SECRETS.read_text())["omada"]["snmp_community"]
 
 
 def monitor_ip() -> str:
@@ -55,7 +74,7 @@ def snmpd_conf(mon: str) -> str:
     return (
         "# managed by scripts/monitor-agent-install.py (#411)\n"
         "agentAddress udp:161\n"
-        f"rocommunity public {mon}\n"
+        f"rocommunity {community()} {mon}\n"
         "sysLocation woomera (UNVR)\n"
         "sysServices 72\n"
         "includeAllDisks 10%\n"
@@ -75,8 +94,20 @@ def put(ip: str, path: str, text: str) -> bool:
     cur = bs.ssh(ip, f"cat {path} 2>/dev/null || true")
     if cur == text:
         return False
-    bs.ssh(ip, f"cat > {path}", stdin=text.encode())
+    bs.ssh(ip, f"umask 077; cat > {path}", stdin=text.encode())
     return True
+
+
+def prom_health(mon: str, ip: str) -> str:
+    """lizard's view of this box: health of the snmp target for ip, '' if not a target."""
+    q = urllib.parse.urlencode({"state": "active"})
+    url = f"http://{mon}:{PROM_PORT}/api/v1/targets?{q}"
+    with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as r:
+        targets = json.load(r)["data"]["activeTargets"]
+    for t in targets:
+        if t["labels"].get("job") == "snmp" and t["labels"].get("instance") == ip:
+            return f"{t['health']} {t.get('lastError') or ''}".strip()
+    return ""
 
 
 def main() -> int:
@@ -93,6 +124,7 @@ def main() -> int:
         )
         if put(ip, "/etc/snmp/snmpd.conf", snmpd_conf(mon)):
             log("snmpd.conf written")
+        bs.ssh(ip, "chmod 600 /etc/snmp/snmpd.conf")
         bs.ssh(ip, "systemctl enable snmpd >/dev/null 2>&1; systemctl restart snmpd")
         if put(ip, "/etc/rsyslog.d/90-awto-forward.conf", rsyslog_conf(mon)):
             log("rsyslog forward written")
@@ -104,11 +136,15 @@ def main() -> int:
     listen = bs.ssh(ip, "ss -lun | grep -c ':161 '").strip()
     log(f"udp/161 listeners: {listen}")
     rc |= listen == "0"
-    walk = bs.ssh(
-        ip,
-        "snmpwalk -v2c -c public -t1 -r0 127.0.0.1 sysDescr 2>&1 | head -1 || true",
-    ).strip()
-    log(f"local walk (expected refused: source is restricted to {mon}): {walk}")
+    t0 = time.monotonic()
+    health = prom_health(mon, ip)
+    while not health.startswith("up") and time.monotonic() - t0 < PROM_WAIT_S:
+        time.sleep(PROM_POLL_S)
+        health = prom_health(mon, ip)
+    log(
+        f"lizard snmp target {ip}: {health or 'not a target'} ({time.monotonic() - t0:.0f} s)"
+    )
+    rc |= not health.startswith("up")
     bs.ssh(ip, "logger -t awto-monitor 'syslog forward test (#411)'")
     log(f"sent test syslog to {mon}:514; check /var/log/remote/<ip>/ on the monitor")
     return int(rc)
