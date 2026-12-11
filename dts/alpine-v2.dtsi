@@ -201,6 +201,8 @@
 		serdes: serdes@fd8c0000 {
 			compatible = "annapurna-labs,al-serdes";
 			reg = <0x0 0xfd8c0000 0x0 0x2400>;
+			/* PHY provider (al_serdes_phy.ko, #409): <group lane> */
+			#phy-cells = <2>;
 		};
 
 		/* Second compatible is what drivers/edac/al_mc_edac.c matches (#208). */

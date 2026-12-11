@@ -307,6 +307,9 @@
 			phy-mode = "10gbase-r";
 			serdes-grp = <3>;
 			serdes-lane = <0>;
+			/* Same lane via the generic PHY API (#409); DT wins on mismatch. */
+			phys = <&serdes 3 0>;
+			phy-names = "serdes";
 			auto-neg = "disabled";
 			link-training = "disabled";
 			fec = "disabled";
