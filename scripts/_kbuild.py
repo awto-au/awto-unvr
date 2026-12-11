@@ -29,6 +29,7 @@ ENV = dict(os.environ, ARCH="arm64", CROSS_COMPILE=CROSS)
 # ubnt_hdd_pwrctl, al_nand: #208.
 # al_serdes_phy: SerDes PHY provider, al_eth depends on it (#409).
 # ata_ledtrig: per-bay SATA activity LED triggers (#329).
+# al_soc_err: NB/PBS error interrupts (#415).
 OOT_MODULES = (
     "al_serdes_phy",
     "al_eth",
@@ -39,6 +40,7 @@ OOT_MODULES = (
     "ubnt_hdd_pwrctl",
     "al_nand",
     "ata_ledtrig",
+    "al_soc_err",
 )
 
 IH_MAGIC, IH_OS_LINUX, IH_ARCH_ARM64, IH_TYPE_KERNEL, IH_COMP_NONE = (
