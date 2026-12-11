@@ -1579,6 +1579,15 @@ def cmd_uboot_boot_dir(extra: list[str]) -> int:
 
 
 @command(
+    "show/add/del kernel cmdline words in /boot/awto/<profile>/uEnv.txt on woomera, next boot (scripts/uenv-args.py)",
+    args="show|add|del [WORD ...] [--profile usb]",
+    kind="action",
+)
+def cmd_uenv_args(extra: list[str]) -> int:
+    return _run_script("scripts/uenv-args.py", extra)
+
+
+@command(
     "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
     args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
     kind="action",
