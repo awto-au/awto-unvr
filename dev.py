@@ -1568,6 +1568,15 @@ def cmd_stock_boot_initrd(extra: list[str]) -> int:
 
 
 @command(
+    "plain reboot N times, each must come back as a new boot (scripts/reboot-loop.py, #410)",
+    args="[-n N]",
+    kind="action",
+)
+def cmd_reboot_loop(extra: list[str]) -> int:
+    return _run_script("scripts/reboot-loop.py", extra)
+
+
+@command(
     "record woomera's boot ID before a test, check it after: tells a reboot from a hang "
     "(scripts/boot-id.py, #243)",
     args="snapshot|check",
