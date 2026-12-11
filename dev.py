@@ -1568,6 +1568,15 @@ def cmd_stock_boot_initrd(extra: list[str]) -> int:
 
 
 @command(
+    "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
+    args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
+    kind="action",
+)
+def cmd_stability_ab(extra: list[str]) -> int:
+    return _run_script("scripts/stability-ab.py", extra)
+
+
+@command(
     "plain reboot N times, each must come back as a new boot (scripts/reboot-loop.py, #410)",
     args="[-n N]",
     kind="action",
