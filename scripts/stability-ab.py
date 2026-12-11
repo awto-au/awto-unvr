@@ -69,6 +69,9 @@ def applied(cfg: str, pos: int) -> bool:
 def dev(*args: str, cap: int = 600) -> int:
     r = subprocess.run(DEV + list(args), capture_output=True, text=True, timeout=cap)
     log(f"dev.py {' '.join(args)} -> rc {r.returncode}")
+    if r.returncode:  # the reason, not just the rc
+        for ln in (r.stdout + r.stderr).strip().splitlines()[-4:]:
+            log(f"  | {ln}")
     return r.returncode
 
 
@@ -104,7 +107,7 @@ def set_config(cfg: str) -> bool:
     return rc == 0
 
 
-def run_config(cfg: str, cycles: int, load_min: int) -> dict:
+def run_config(cfg: str, cycles: int, load_min: int, allow: list[str]) -> dict:
     log(f"=== config {cfg} ===")
     t0 = time.monotonic()
     pos = console_pos()
@@ -124,7 +127,7 @@ def run_config(cfg: str, cycles: int, load_min: int) -> dict:
         log(f"result {res}")
         return res
     back = dev("reboot-loop", "-n", str(cycles), cap=cycles * 200) == 0
-    runs = failed = 0
+    runs = failed = panics_seen = 0
     load_end = time.monotonic() + load_min * 60
     while time.monotonic() < load_end:
         runs += 1
@@ -133,11 +136,18 @@ def run_config(cfg: str, cycles: int, load_min: int) -> dict:
             "run",
             f"ab-{cfg.replace('/', '-')}-{runs}",
             "net-rx4,hdd,usb",
+            *[a for ip in allow for a in ("--allow-client", ip)],
             cap=LOAD_RUN_CAP_S * 3,
         )
-        if rc != 0:  # box down (panic): wait for it instead of spinning
+        if rc != 0:
             failed += 1
-            if wait_up() != 0:
+            if (
+                panics_since(pos) == panics_seen
+            ):  # failed with no panic: a tool fault, stop
+                log("load run failed without a panic - aborting this arm")
+                break
+            panics_seen = panics_since(pos)
+            if wait_up() != 0:  # panicked: wait for the reboot instead of spinning
                 break
     res = {
         "config": cfg,
@@ -157,13 +167,19 @@ def main() -> int:
     ap.add_argument("--configs", default="2000/2133;1700/2133")
     ap.add_argument("--cycles", type=int, default=8)
     ap.add_argument("--load-min", type=int, default=10)
+    ap.add_argument(
+        "--allow-client",
+        action="append",
+        default=[],
+        help="NFS/SMB client IP passed to overhead-bench",
+    )
     a = ap.parse_args()
     results = []
     for cfg in a.configs.split(";"):
         validate(cfg)
     try:
         for cfg in a.configs.split(";"):
-            results.append(run_config(cfg, a.cycles, a.load_min))
+            results.append(run_config(cfg, a.cycles, a.load_min, a.allow_client))
     finally:
         log(f"restoring {DEFAULT}")
         set_config(DEFAULT)
