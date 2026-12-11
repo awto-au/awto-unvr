@@ -10,7 +10,9 @@
 #include <config.h>
 #include <command.h>
 #include <cpu_func.h>	/* cleanup_before_linux() - bootedk2 */
+#include <bootm.h>
 #include <dm.h>
+#include <env.h>
 #include <fdt_support.h>
 #include <fdtdec.h>
 #include <i2c.h>
@@ -1258,4 +1260,23 @@ void reset_cpu(void)
 	writel(0x3,        (void __iomem *)(SP805_WDT_BASE + 0x008)); /* INTEN|RESEN */
 	while (1)
 		;
+}
+
+/*
+ * Hand Linux a RUNNING SP805 so a hang anywhere after this resets the box (#410):
+ * early boot, initrd, or a panic whose restart path hangs. Linux sp805_wdt (=y)
+ * sees it enabled, keeps it fed until systemd's RuntimeWatchdog takes over.
+ * Max load 0xffffffff @ sbclk 500 MHz = 8.6 s to IRQ + 8.6 s to reset. `wdt_os=off` skips.
+ */
+void board_preboot_os(void)
+{
+	void __iomem *wdt = (void __iomem *)SP805_WDT_BASE;
+
+	if (!strcmp(env_get("wdt_os") ?: "", "off"))
+		return;
+	writel(0x1ACCE551, wdt + 0xC00);	/* unlock */
+	writel(0xffffffff, wdt + 0x000);	/* load */
+	writel(0x3, wdt + 0x008);		/* INTEN|RESEN */
+	writel(0, wdt + 0xC00);			/* relock */
+	printf("sp805: armed for the OS, reset in ~17 s unless fed (wdt_os=off skips)\n");
 }
