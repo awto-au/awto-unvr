@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Awto / Daniel Tyrrell
-"""al_eth SerDes glue on the host: real alpine_serdes.c + al_serdes.c + HSSP HAL.
+"""SerDes group glue (al_serdes_phy) on the host: real alpine_serdes.c + al_serdes.c + HSSP HAL.
 
 Covers the bug class from awto-tl-st1008f 0449e61 (#395): every group and every
 lane shared code can reach, odd lanes included, has full ops, and no lane writes
@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-MOD = REPO / "modules" / "al_eth"
+MOD = REPO / "modules" / "al_serdes_phy"
 CDIR = REPO / "tests" / "c"
 BUILD = REPO / "tmp" / "test-al-serdes"
 
@@ -54,7 +54,7 @@ SOURCES = [
 
 
 def build_harness(src_dir: Path = MOD, build: Path = BUILD) -> Path:
-    """Compile the harness around the al_eth SerDes sources in src_dir."""
+    """Compile the harness around the al_serdes_phy sources in src_dir."""
     if build.exists():
         shutil.rmtree(build)
     (build / "kshim").mkdir(parents=True)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Awto / Daniel Tyrrell
-/* Host harness for modules/al_eth SerDes glue (built by tests/test_al_serdes.py).
+/* Host harness for modules/al_serdes_phy SerDes glue (built by tests/test_al_serdes.py).
  *
  * The REAL alpine_serdes.c is #included and linked with the REAL al_serdes.c and
  * al_hal_serdes_hssp.c. Fake: the kernel (tests/c/kshim/kshim_serdes.h) and the

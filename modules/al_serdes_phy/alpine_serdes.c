@@ -20,6 +20,7 @@
 #include <linux/of_irq.h>
 #include <linux/of_platform.h>
 #include <linux/init.h>
+#include <linux/io.h>
 #include <linux/module.h>
 #include <linux/thermal.h>
 
@@ -174,6 +175,13 @@ struct al_serdes_grp_obj *alpine_serdes_grp_obj_get(u32 group)
 		return NULL;
 
 	return &serdes_grp_obj[group];
+}
+
+void alpine_serdes_grp_objs_exit(void)
+{
+	if (serdes_base)
+		iounmap(serdes_base);
+	serdes_base = NULL;
 }
 
 int alpine_serdes_grp_objs_init(void)

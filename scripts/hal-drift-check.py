@@ -55,6 +55,7 @@ SHARED_DIR = "modules/al_hal"
 # Linux modules that consume the shared tree.
 LINUX_TREES: dict[str, str] = {
     "al_eth": "modules/al_eth",
+    "al_serdes_phy": "modules/al_serdes_phy",
     "al_dma": "modules/al_dma",
     "al_ssm": "modules/al_ssm",
     "al_nand": "modules/al_nand",

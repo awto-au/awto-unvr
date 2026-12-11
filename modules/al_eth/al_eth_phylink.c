@@ -51,13 +51,12 @@
 
 #if defined(CONFIG_ARCH_ALPINE) && IS_ENABLED(CONFIG_PHYLINK)
 
-#include "alpine_serdes.h"
 
 /*
  * Settle time after re-programming the SerDes group's electrical mode.
  * What: the group PLL re-locks and the lanes come out of reset.
  * Where from: the vendor's own al_eth_serdes_mode_set() used the same 1000 us
- * after alpine_serdes_eth_mode_set(); no datasheet lock time is published.
+ * after phy_set_mode_ext(); no datasheet lock time is published.
  * On expiry: nothing to report - it is a fixed settle, not a poll. The lane is
  * checked afterwards by pcs_get_state(), which reports link down if it is not
  * ready, and phylink retries on its 1 s poll.
@@ -106,8 +105,8 @@ static void al_eth_pcs_pre_config(struct phylink_pcs *pcs,
 	struct al_eth_adapter *adapter = pcs_to_alp(pcs)->adapter;
 	int rc;
 
-	rc = alpine_serdes_eth_mode_set(adapter->serdes_grp,
-					ALPINE_SERDES_ETH_MODE_KR);
+	rc = phy_set_mode_ext(adapter->serdes_phy, PHY_MODE_ETHERNET,
+			      PHY_INTERFACE_MODE_10GBASER);
 	if (rc) {
 		netdev_err(adapter->netdev,
 			   "serdes grp %u: KR mode set failed (%d)\n",
@@ -151,14 +150,14 @@ static int al_eth_pcs_config(struct phylink_pcs *pcs, unsigned int neg_mode,
 		return -ENODEV;
 
 	/* Group lock: lane params + KR PCS window are shared state (#310). */
-	alpine_serdes_eth_group_lock(adapter->serdes_grp);
+	al_serdes_phy_group_lock(adapter->serdes_phy);
 
 	/* The lane's electrical tuning. Honours the serdes_[tr]x_* sysfs
 	 * overrides when set, else the 10G-optic static tables. This is the
 	 * code path under investigation for the TX side (#111). */
 	al_eth_serdes_static_tx_params_set(&adapter->lm_context);
 	al_eth_serdes_static_rx_params_set(&adapter->lm_context);
-	alpine_serdes_eth_group_unlock(adapter->serdes_grp);
+	al_serdes_phy_group_unlock(adapter->serdes_phy);
 
 	/* 10GBASE-R has no in-band AN to restart */
 	return 0;
@@ -174,7 +173,7 @@ static void al_eth_pcs_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
 	state->an_complete = false;
 
 	/* KR PCS addr/data pair must not interleave with mac_config (#310). */
-	alpine_serdes_eth_group_lock(adapter->serdes_grp);
+	al_serdes_phy_group_lock(adapter->serdes_phy);
 
 	/* Clear the latched fault bits before reading, so a fault from a
 	 * previous module/cable state cannot pin the link down for good. The
@@ -189,10 +188,10 @@ static void al_eth_pcs_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
 	}
 
 	if (al_eth_link_status_get(&adapter->hal_adapter, &status)) {
-		alpine_serdes_eth_group_unlock(adapter->serdes_grp);
+		al_serdes_phy_group_unlock(adapter->serdes_phy);
 		return;
 	}
-	alpine_serdes_eth_group_unlock(adapter->serdes_grp);
+	al_serdes_phy_group_unlock(adapter->serdes_phy);
 
 	/*
 	 * Accumulate the Clause 49 counters that read fetched. They are

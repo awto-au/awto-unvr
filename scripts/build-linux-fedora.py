@@ -677,6 +677,7 @@ def configure():
         "CONFIG_SFP",
         "CONFIG_PCS_XPCS",
         "CONFIG_MDIO_I2C",
+        "CONFIG_GENERIC_PHY",  # al_serdes_phy.ko provider (#409)
         "CONFIG_I2C_MUX_PCA954x",
         # #208: al_nand.ko links against nand_scan()/nand_cleanup() from the
         # raw-NAND core. Without it the module builds with unresolved symbols

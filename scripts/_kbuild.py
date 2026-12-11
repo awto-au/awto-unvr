@@ -27,8 +27,10 @@ ENV = dict(os.environ, ARCH="arm64", CROSS_COMPILE=CROSS)
 
 # al_eth is two .ko's (#131: one per PCI ID, so udev's per-device modprobes never race).
 # ubnt_hdd_pwrctl, al_nand: #208.
+# al_serdes_phy: SerDes PHY provider, al_eth depends on it (#409).
 # ata_ledtrig: per-bay SATA activity LED triggers (#329).
 OOT_MODULES = (
+    "al_serdes_phy",
     "al_eth",
     "al_dma",
     "al_ssm",
@@ -132,7 +134,12 @@ def build_oot_modules(
                     m,
                     os.path.join(out, f"al_eth_{v}"),
                     f"al_eth_{v}",
-                    [f"MODULE_VARIANT={v}"],
+                    [
+                        f"MODULE_VARIANT={v}",
+                        # exports of al_serdes_phy (#409)
+                        "KBUILD_EXTRA_SYMBOLS="
+                        + os.path.join(out, "al_serdes_phy", "Module.symvers"),
+                    ],
                 )
         else:
             one(m, os.path.join(out, m), m)

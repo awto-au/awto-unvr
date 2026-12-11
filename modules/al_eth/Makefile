@@ -43,14 +43,11 @@ $(MODNAME)-y := al_eth_main.o \
             al_eth_sysfs.o \
             al_hal_eth_main.o \
             al_hal_iofic.o \
-            al_hal_serdes_hssp.o \
             al_hal_udma_config.o \
             al_hal_udma_debug.o \
             al_hal_udma_iofic.o \
             al_hal_udma_main.o \
             al_init_eth_lm.o \
-            al_serdes.o \
-            alpine_serdes.o \
             kcompat.o
 
 # Extra CFLAGS for the module

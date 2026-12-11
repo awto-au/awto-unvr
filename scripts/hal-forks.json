@@ -18,35 +18,35 @@
  "al_hal_serdes_hssp.c": {
   "reason": "U-Boot carrier: same code as al_eth, differs only in the logging macros (al_err/al_dbg vs pr_*; 46af96a changed Linux only). Should stage from modules/al_eth like the rest of the HAL; needs a U-Boot SerDes bring-up (#256 phase 2).",
   "trees": {
-   "al_eth": "f1dad44f1932dedd",
+   "al_serdes_phy": "f1dad44f1932dedd",
    "uboot": "62457a76528968fe"
   }
  },
  "al_hal_serdes_hssp.h": {
   "reason": "U-Boot carrier: byte-identical to al_eth's copy; moves to staging with serdes_hssp.c (#256 phase 2).",
   "trees": {
-   "al_eth": "3c63c41f30e4bb12",
+   "al_serdes_phy": "3c63c41f30e4bb12",
    "uboot": "3c63c41f30e4bb12"
   }
  },
  "al_hal_serdes_hssp_internal_regs.h": {
   "reason": "U-Boot carrier: byte-identical to al_eth's copy; moves to staging with serdes_hssp.c (#256 phase 2).",
   "trees": {
-   "al_eth": "189cf47acfa0810f",
+   "al_serdes_phy": "189cf47acfa0810f",
    "uboot": "189cf47acfa0810f"
   }
  },
  "al_hal_serdes_hssp_regs.h": {
   "reason": "U-Boot carrier: byte-identical to al_eth's copy; moves to staging with serdes_hssp.c (#256 phase 2).",
   "trees": {
-   "al_eth": "8b356a2102ffad6f",
+   "al_serdes_phy": "8b356a2102ffad6f",
    "uboot": "8b356a2102ffad6f"
   }
  },
  "al_hal_serdes_interface.h": {
   "reason": "U-Boot carrier: byte-identical to al_eth's copy; moves to staging with serdes_hssp.c (#256 phase 2).",
   "trees": {
-   "al_eth": "33a560a16c0fcdce",
+   "al_hal": "33a560a16c0fcdce",
    "uboot": "33a560a16c0fcdce"
   }
  },

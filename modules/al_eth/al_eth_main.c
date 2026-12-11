@@ -53,7 +53,6 @@
 
 #include "al_hal_eth.h"
 #include "al_init_eth_lm.h"
-#include "alpine_serdes.h"
 
 #include "al_eth.h"
 #include "al_eth_phylink.h"
@@ -1268,14 +1267,14 @@ static int al_eth_hw_init_adapter(struct al_eth_adapter *adapter)
 /* Serialise the KR PCS addr/data pair with the phylink poll (#310). RGMII has no SerDes group. */
 static void al_eth_pcs_lock(struct al_eth_adapter *adapter)
 {
-	if (adapter->mac_mode != AL_ETH_MAC_MODE_RGMII)
-		alpine_serdes_eth_group_lock(adapter->serdes_grp);
+	if (adapter->mac_mode != AL_ETH_MAC_MODE_RGMII && adapter->serdes_phy)
+		al_serdes_phy_group_lock(adapter->serdes_phy);
 }
 
 static void al_eth_pcs_unlock(struct al_eth_adapter *adapter)
 {
-	if (adapter->mac_mode != AL_ETH_MAC_MODE_RGMII)
-		alpine_serdes_eth_group_unlock(adapter->serdes_grp);
+	if (adapter->mac_mode != AL_ETH_MAC_MODE_RGMII && adapter->serdes_phy)
+		al_serdes_phy_group_unlock(adapter->serdes_phy);
 }
 
 static int al_eth_hw_init(struct al_eth_adapter *adapter)
@@ -4307,45 +4306,63 @@ void al_eth_link_leds_set(struct al_eth_adapter *adapter, int speed)
 
 static void al_eth_serdes_mode_set(struct al_eth_adapter *adapter)
 {
-	enum alpine_serdes_eth_mode mode =
-		(adapter->mac_mode == AL_ETH_MAC_MODE_SGMII) ?
-		ALPINE_SERDES_ETH_MODE_SGMII :
-		ALPINE_SERDES_ETH_MODE_KR;
+	phy_interface_t mode = (adapter->mac_mode == AL_ETH_MAC_MODE_SGMII) ?
+			       PHY_INTERFACE_MODE_SGMII :
+			       PHY_INTERFACE_MODE_10GBASER;
+	int rc;
 
-	if (alpine_serdes_eth_mode_set(adapter->serdes_grp, mode))
-		netdev_err(
-			adapter->netdev,
-			"%s: alpine_serdes_eth_mode_set(%d, %d) failed!\n",
-			__func__,
-			adapter->serdes_grp,
-			mode);
+	rc = adapter->serdes_phy ?
+	     phy_set_mode_ext(adapter->serdes_phy, PHY_MODE_ETHERNET, mode) :
+	     -ENODEV;
+	if (rc)
+		netdev_err(adapter->netdev,
+			   "%s: serdes grp %u mode %d failed (%d)\n",
+			   __func__, adapter->serdes_grp, mode, rc);
 
 	al_udelay(1000);
 }
 
+/*
+ * Take the SerDes lane from DT (phys = <&serdes GRP LANE>, #409). Idempotent.
+ * -ENODEV (no phys, e.g. the RGMII port) is silent; -EPROBE_DEFER means the
+ * al_serdes_phy provider has not bound yet.
+ */
 static int al_eth_serdes_init(struct al_eth_adapter *adapter)
 {
-	void __iomem			*serdes_base;
+	struct device_node *np = al_eth_mac_of_node(adapter->pdev);
+	struct phy *phy;
 
-	adapter->serdes_init = false;
+	if (adapter->serdes_init)
+		return 0;
 
-	/*
-	 * always call with group A to get the base address of
-	 * all groups.
-	 */
-	serdes_base = alpine_serdes_resource_get(adapter->serdes_grp);
+	if (!np || !of_property_present(np, "phys"))
+		return -ENODEV;
 
-	if (!serdes_base) {
-		netdev_err(adapter->netdev, "serdes_base get failed!\n");
-		return -EIO;
+	phy = devm_of_phy_get(&adapter->pdev->dev, np, "serdes");
+	if (IS_ERR(phy)) {
+		if (PTR_ERR(phy) != -EPROBE_DEFER)
+			netdev_err(adapter->netdev, "serdes phy get failed (%pe)\n", phy);
+		return PTR_ERR(phy);
 	}
 
-	adapter->serdes_obj = alpine_serdes_grp_obj_get(adapter->serdes_grp);
-
+	adapter->serdes_obj = al_serdes_phy_obj(phy);
 	if (!adapter->serdes_obj) {
 		netdev_err(adapter->netdev, "serdes_obj get failed!\n");
 		return -EIO;
 	}
+	adapter->serdes_phy = phy;
+
+	if (al_serdes_phy_group(phy) != adapter->serdes_grp ||
+	    al_serdes_phy_lane(phy) != adapter->serdes_lane)
+		netdev_warn(adapter->netdev,
+			    "DT phys grp %u lane %u != board params grp %u lane %u; using DT\n",
+			    al_serdes_phy_group(phy), al_serdes_phy_lane(phy),
+			    adapter->serdes_grp, adapter->serdes_lane);
+	adapter->serdes_grp = al_serdes_phy_group(phy);
+	adapter->serdes_lane = al_serdes_phy_lane(phy);
+
+	if (phy_init(phy))
+		netdev_warn(adapter->netdev, "serdes phy_init failed\n");
 
 	adapter->serdes_init = true;
 
@@ -6621,12 +6638,6 @@ static int __init al_eth_init(void)
 	/* pr_fmt() already prefixes every pr_* call in this file with
 	 * KBUILD_MODNAME - no need to also print DRV_MODULE_NAME here. */
 	pr_info("loading\n");
-
-	rc = alpine_serdes_grp_objs_init();
-	if (rc) {
-		pr_err("failed to init serdes group objects (rc %d)\n", rc);
-		return rc;
-	}
 
 	rc = pci_register_driver(&al_eth_pci_driver);
 	if (rc)

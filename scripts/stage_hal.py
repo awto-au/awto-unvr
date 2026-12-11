@@ -37,6 +37,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCE = REPO / "modules" / "al_eth"
+SERDES_SOURCE = REPO / "modules" / "al_serdes_phy"  # serdes HAL moved here (#409)
 
 # The shared HAL: vendor al_hal_*/al_init_* sources only. The Linux DRIVER
 # alongside them (al_eth_main.c, al_eth_phylink.c, kcompat.*, Makefile) is
@@ -69,7 +70,7 @@ def hal_sources() -> list[Path]:
     """Every shared HAL file, sorted, exclusions applied."""
     seen: dict[str, Path] = {}
     for pat in GLOB_PATTERNS:
-        for p in SOURCE.glob(pat):
+        for p in (*SOURCE.glob(pat), *SERDES_SOURCE.glob(pat)):
             if p.name in EXCLUDE:
                 continue
             seen[p.name] = p

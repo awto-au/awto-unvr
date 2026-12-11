@@ -54,9 +54,10 @@ def test_staged_files_are_byte_identical(tmp_path: Path) -> None:
     which is the exact failure mode #256 exists to prevent."""
     dest = tmp_path / "staged"
     names = stage_hal.stage(dest)
+    src = {p.name: p for p in stage_hal.hal_sources()}
     for n in names:
-        assert filecmp.cmp(stage_hal.SOURCE / n, dest / n, shallow=False), (
-            f"{n} differs from modules/al_eth/ - staged copies must be pristine"
+        assert filecmp.cmp(src[n], dest / n, shallow=False), (
+            f"{n} differs from its modules/ source - staged copies must be pristine"
         )
 
 

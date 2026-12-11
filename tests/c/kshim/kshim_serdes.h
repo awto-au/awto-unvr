@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 Awto / Daniel Tyrrell */
-/* Host stand-ins for the kernel APIs modules/al_eth/alpine_serdes.c uses
+/* Host stand-ins for the kernel APIs modules/al_serdes_phy/alpine_serdes.c uses
  * (tests only). Every <linux/...> header it names forwards here (written by
  * tests/test_al_serdes.py). */
 #ifndef KSHIM_SERDES_H
@@ -49,6 +49,7 @@ static inline struct device_node *of_find_compatible_node(void *a, const char *b
 }
 static inline bool of_device_is_available(struct device_node *n) { return true; }
 static inline void __iomem *of_iomap(struct device_node *n, int i) { return k_serdes_mem; }
+static inline void iounmap(void __iomem *p) { (void)p; }
 
 struct thermal_zone_device { int unused; };
 #define IS_ERR(p) ((unsigned long)(p) >= (unsigned long)-4095)

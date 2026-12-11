@@ -20,6 +20,7 @@
 #define __ALPINE_SERDES_H__
 
 int alpine_serdes_grp_objs_init(void);
+void alpine_serdes_grp_objs_exit(void);
 
 /* Get SerDes group regs base, to be used in relevant Alpine drivers.
  * Valid group is 0..3.

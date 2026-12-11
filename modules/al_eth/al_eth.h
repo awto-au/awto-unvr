@@ -24,6 +24,7 @@
 #include "al_hal_udma_iofic.h"
 #include "al_hal_udma_debug.h"
 #include "al_serdes.h"
+#include "al_serdes_phy.h"
 #include "al_init_eth_lm.h"
 
 /* BIT() is provided by <linux/bits.h> included via kernel headers */
@@ -550,6 +551,7 @@ struct al_eth_adapter {
 	uint32_t		link_poll_interval; /* task interval in mSec */
 
 	bool			serdes_init;
+	struct phy		*serdes_phy; /* #409: generic PHY from DT phys= */
 	struct al_serdes_grp_obj	*serdes_obj;
 	uint8_t			serdes_grp;
 	uint8_t			serdes_lane;
