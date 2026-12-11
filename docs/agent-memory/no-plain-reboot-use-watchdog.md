@@ -10,13 +10,13 @@ metadata:
 
 **Plain Linux `reboot` on woomera WORKS as of 2026-09-03** (#51 closed, verified: back at a login prompt in ~50 s, uptime confirming a real restart). Two things were needed, both now in tree:
 
-1. **`al_reboot` must actually be built.** `modules/al_reboot/` existed for weeks but was never in the OOT module list in `scripts/build-linux-fedora.py`, so the .ko was never produced or shipped — the box's `extra/` had every other `al_*` and not this one. Check `lsmod | grep al_reboot` before believing any reboot claim.
-2. **It must outrank PSCI.** Our DT declares `arm,psci-0.2` (`/proc/device-tree/psci/compatible`), so the kernel registers `psci_sys_reset_nb` at **notifier priority 129**. `devm_register_restart_handler()` uses `SYS_OFF_PRIO_DEFAULT` = **0** and would never run. `al_reboot` now calls `devm_register_sys_off_handler(..., SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_HIGH, ...)` (192).
+1. **Since #410 the handler is mainline `sp805_wdt`, not `al_reboot` (module deleted).** `patches/sp805-wdt-restart-priority.patch` adds DT `restart-priority`; `wdt0` sets 192.
+2. **It must outrank PSCI.** Our DT declares `arm,psci-0.2`, so the kernel registers `psci_sys_reset_nb` at **notifier priority 129**; `sp805_wdt` defaults to 128 and would never run. Check `watchdog0` is `sp805-wdt` and the kernel carries the patch (`check_kernel_patches()`).
 
 **Still true: the AL-324 has no working whole-SoC reset except the SP805 watchdog.**
 - **PSCI `SYSTEM_RESET` (0x84000009) is non-functional** — the resident EL3 monitor no-ops the `smc`. PSCI `VERSION`/`CPU_ON` DO work (cores boot). Don't use `CONFIG_SYSRESET_PSCI` in our U-Boot.
 - `fabric_software_reset` @`0xf007003c` is a **sub-block** reset (fabric/GIC/SMMU), not the SoC — dead end.
-- **Canonical reset = SP805 `wdt0` @`0xfd88c000`:** unlock `WDTLOCK(0xC00)=0x1ACCE551`, `WDTLOAD(0x000)=1`, `WDTCONTROL(0x008)=INT|RESET`, spin. Used by stock U-Boot `reset_cpu` (`al_board.c:190`), stock Linux `alpine-reboot.c:40`, our `al_reboot`, and our U-Boot `reset_cpu()`. Writeup: docs/reboot-driver-handover.md.
+- **Canonical reset = SP805 `wdt0` @`0xfd88c000`:** unlock `WDTLOCK(0xC00)=0x1ACCE551`, `WDTLOAD(0x000)=1`, `WDTCONTROL(0x008)=INT|RESET`, spin. Used by stock U-Boot `reset_cpu` (`al_board.c:190`), stock Linux `alpine-reboot.c:40`, mainline `sp805_wdt` (LOAD=0), and our U-Boot `reset_cpu()`. Writeup: docs/reboot-driver-handover.md.
 
 **The watchdog trick is now for a WEDGED box, not for a normal reboot:**
 ```

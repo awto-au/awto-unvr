@@ -206,7 +206,7 @@ File: `dts/alpine-v2-ubnt-unvr-ea16.dts`.
 
 ## Module-source tracking gap — CLOSED
 
-- OOT module sources imported in-repo: `modules/{al_eth,al_ssm,al_dma,al_sgpo,al_reboot}`
+- OOT module sources imported in-repo: `modules/{al_eth,al_ssm,al_dma,al_sgpo}`
   (source-only: `.c/.h/Makefile`; artifacts gitignored via `modules/.gitignore`).
 - Imported copies carry the fixes as tracked source: iofic UBSAN (Bug 1) in the
   three `al_hal_iofic_regs.h` + `al_hal_udma_iofic_regs.h`; al_ssm crypto (Bug 2)

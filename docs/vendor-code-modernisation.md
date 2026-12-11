@@ -25,7 +25,7 @@ Status as of 2026-10-11, HEAD `bc79402`, box `7.3.0-rc6-c352697+`. Per-issue dis
 | 6 | al_eth: ethtool completeness, tunables, `dimlib` | missing `ethtool -m`/FEC; sysfs knobs duplicate ethtool | S | low | #326 | done (`c33e07c`: rx-copybreak tunable; `ethtool -m` already worked via `sfp_bus`); FEC, standard stats, dimlib skipped by design, reasons on #326 |
 | 7 | al_eth 1G: phylib `adjust_link` -> phylink | one link path for both ports | M | med | #327 | open, optional; moved to #407 item 4 (1G works through phylib at line rate) |
 | 8 | SerDes as `drivers/phy` provider + DT tuning | #207, `BUG()`s, per-module copies | L | med | #283, #207 | partial: #283 done (`92077bb`); DT taps done (#207: `199b27a` Linux, `aec7bbb` U-Boot); `drivers/phy` provider open (L, no issue yet; #407) |
-| 9 | al_reboot -> `sp805_wdt` restart | one less module; unproven | S (needs reboot) | med | #328 | open; test is a reboot with `al_reboot` blacklisted, dropped from #354 (no console, Dan 2026-11-14) |
+| 9 | al_reboot -> `sp805_wdt` restart | one less module; unproven | S (needs reboot) | med | #328 | done: module deleted, `sp805_wdt` restart-priority patch (#410) |
 | 10 | One HAL source tree | 4 diverging UDMA copies | L | med | #256, #264 | partial: `modules/al_hal/` is the single source for 23 files shared by al_eth/al_dma/al_ssm/al_nand/al_thermal; U-Boot and EDK2 stage from `modules/al_eth` (#256). al_ssm keeps the gen B UDMA, 26 registered forks; see "Item 10 evidence". Carries need a box check (#264) |
 
 - 1-4 are the ones that can hide a #274: silent data-path divergence from a generic contract.

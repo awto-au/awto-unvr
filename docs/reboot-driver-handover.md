@@ -1,17 +1,11 @@
-# Handover — `al_reboot` driver (fixes the reboot hang, #51)
+# Reboot / SoC reset (#51, #410)
 
-Status: **written, NOT built or tested.** Everything to finish it is below.
-
-## What / why
-
-Linux `reboot` on woomera hangs at "Restarting system" (#51) because mainline 7.1
-has **no restart handler** for the AL-324. The stock mechanism is the **SP805
-watchdog** (`wdt0` @ `0xfd88c000`): arm it for an immediate reset and the SoC resets
-to U-Boot. We **validated this works** manually — `scripts/reboot-to-uboot.tcl` armed
-`/dev/watchdog` and the box reset cleanly to U-Boot with no power-cycle.
-
-`al_reboot` registers a proper kernel **restart handler** that pokes the SP805, so
-`reboot`/`shutdown -r`/`systemctl reboot` Just Work.
+- Status: `modules/al_reboot` is retired (#410). Plain `reboot` runs `sp805_wdt`'s restart handler on `wdt0`.
+- Carried kernel patch: `patches/sp805-wdt-restart-priority.patch` adds optional u32 DT property `restart-priority` (default 128, unchanged for other users).
+- `&wdt0 { restart-priority = <192>; }` in `dts/alpine-v2-ubnt-unvr-ea16.dts` outranks PSCI (129).
+- PSCI `SYSTEM_RESET` is a no-op on this firmware: without the override `reboot` hangs at "Restarting system".
+- Mainline `wdt_restart` (`WDTLOAD=0`, `CONTROL=INT|RESET`) resets the SoC; `./dev.py reboot-loop -n 10` is the check.
+- The sections below are the original RE of the reset mechanism.
 
 ## Reset mechanism — RE-confirmed (2026-08-18)
 
