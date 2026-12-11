@@ -1570,6 +1570,15 @@ def cmd_stock_boot_initrd(extra: list[str]) -> int:
 
 
 @command(
+    "catch awto-nas# on the next power cycle and boot /boot/awto/<dir> from the USB SSD (scripts/uboot-boot-dir.py, #414)",
+    args="DIR [--cpu MHZ] [--wait S]",
+    kind="action",
+)
+def cmd_uboot_boot_dir(extra: list[str]) -> int:
+    return _run_script("scripts/uboot-boot-dir.py", extra)
+
+
+@command(
     "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
     args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
     kind="action",
