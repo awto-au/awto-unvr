@@ -8,8 +8,9 @@
 - Per config: set cpu_mhz/ddr_mhz as the saved default, reboot, N reboot cycles, then
   rx4+hdd+usb load runs back to back for --load-min minutes.
 - Panics = new 'Kernel panic' lines in tmp/logs/unvr-console.log during the config's window.
-- Restores 2000/2133 (the project default) at the end.
-- Small counts: the panic rate seen so far is ~1 per hours, so a clean window is weak evidence.
+- Config `as-is`: load the box as it stands (no set, reboot or restore).
+- A panic is counted and waited out; non-panic failures (link drop) are waited out, MAX_FAULTS in a row aborts.
+- Restores DEFAULT at the end when any config was set.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ LOAD_RUN_CAP_S = 60
 CPU_OK = (1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600, 2700)
 # wait-for-boot own default is 300 s (1.5x slowest observed boot).
 WAIT_CAP_S = 330
+# --configs as-is: load the box as it stands, no set/reboot/restore (e.g. a cmdline change under test).
+AS_IS = "as-is"
+# Non-panic failures in a row before an arm gives up: each waits up to WAIT_CAP_S, so 6 ~ a 30 min outage.
+MAX_FAULTS = 6
 # ssh-woomera on an up box: MAC resolve + one round trip, ~3 s; 15 s also covers a /24 rescan.
 SSH_UP_CAP_S = 15
 
@@ -111,6 +116,8 @@ def run_config(cfg: str, cycles: int, load_min: int, allow: list[str]) -> dict:
     log(f"=== config {cfg} ===")
     t0 = time.monotonic()
     pos = console_pos()
+    if cfg == AS_IS:
+        return load_phase(cfg, t0, pos, load_min, allow, back=True)
     ok = set_config(cfg)
     if not ok:
         log("set_config failed, retrying once")
@@ -127,7 +134,14 @@ def run_config(cfg: str, cycles: int, load_min: int, allow: list[str]) -> dict:
         log(f"result {res}")
         return res
     back = dev("reboot-loop", "-n", str(cycles), cap=cycles * 200) == 0
-    runs = failed = panics_seen = 0
+    return load_phase(cfg, t0, console_pos(), load_min, allow, back)
+
+
+def load_phase(
+    cfg: str, t0: float, pos: int, load_min: int, allow: list[str], back: bool
+) -> dict:
+    """Load until load_min is up; a panic is counted and waited out, a network drop is waited out."""
+    runs = failed = panics_seen = faults = 0
     load_end = time.monotonic() + load_min * 60
     while time.monotonic() < load_end:
         runs += 1
@@ -139,16 +153,18 @@ def run_config(cfg: str, cycles: int, load_min: int, allow: list[str]) -> dict:
             *[a for ip in allow for a in ("--allow-client", ip)],
             cap=LOAD_RUN_CAP_S * 3,
         )
-        if rc != 0:
-            failed += 1
-            if (
-                panics_since(pos) == panics_seen
-            ):  # failed with no panic: a tool fault, stop
-                log("load run failed without a panic - aborting this arm")
+        if rc == 0:
+            faults = 0
+            continue
+        failed += 1
+        if panics_since(pos) == panics_seen:  # no panic: link drop or tool fault
+            faults += 1
+            if faults >= MAX_FAULTS:
+                log(f"{faults} load runs in a row failed without a panic - aborting")
                 break
-            panics_seen = panics_since(pos)
-            if wait_up() != 0:  # panicked: wait for the reboot instead of spinning
-                break
+        panics_seen = panics_since(pos)
+        if wait_up() != 0:
+            break
     res = {
         "config": cfg,
         "verified": True,
@@ -175,14 +191,17 @@ def main() -> int:
     )
     a = ap.parse_args()
     results = []
-    for cfg in a.configs.split(";"):
-        validate(cfg)
+    cfgs = a.configs.split(";")
+    for cfg in cfgs:
+        if cfg != AS_IS:
+            validate(cfg)
     try:
-        for cfg in a.configs.split(";"):
+        for cfg in cfgs:
             results.append(run_config(cfg, a.cycles, a.load_min, a.allow_client))
     finally:
-        log(f"restoring {DEFAULT}")
-        set_config(DEFAULT)
+        if any(c != AS_IS for c in cfgs):
+            log(f"restoring {DEFAULT}")
+            set_config(DEFAULT)
     for r in results:
         if not r["verified"]:
             log(f"SUMMARY {r['config']}: NOT APPLIED, no result")
