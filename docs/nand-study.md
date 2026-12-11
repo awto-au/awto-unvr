@@ -79,20 +79,21 @@ Tracking: #208 (driver), #268 (exec_op / references), #166 (recovery), #30 (layo
 
 ### Call chain
 - `nandwrite` -> `mtd_write` -> `nand_do_write_ops` (`nand_base.c:4308`) -> `nand_check_wp` (:4344) -> per page `nand_write_page` (:4270) -> `chip->ecc.write_page`.
-- `ecc.write_page` = `al_nand_ecc_write_page` (`al_nand_main.c:618`):
-  1. `ecc_set_enabled(1)` (:629); `write_err = 0` (:633)
-  2. `nand_prog_page_begin_op` (:634): `cmd_ctrl(SEQIN)`, address cycles, `write_buf(4096)` (:431)
-  3. `ret = write_err` (:638) -- the only check
-  4. `cmdfunc(RNDIN, writesize + ecc_offset)` (:642); TX on, WP off; `WAIT_CYCLE_COUNT`; `SPARE_WRITE_COUNT(ecc_bytes)` (:652)
-  5. `wait_cmd_fifo_empty` (:656); `out:` WP on, TX off, ECC off (:658-661)
-  6. `nand_prog_page_end_op` (:668): `cmd_ctrl(PAGEPROG)` -> `WAIT_FOR_READY` -> `wait_dev_ready` (13 ms) -> `nand_wait()` (400 ms poll, status read) -> `-EIO` only if status FAIL
-- `write_buf` -> `al_nand_wait_for_irq(BUF_WRRDY)` (20 ms) per codeword -> `al_nand_data_buff_write` (HAL :1668) -> 32-bit writes to `obj->data_buff_base` (HAL :1726-1730).
-- Erase: `nand_erase_nand` -> `cmd_ctrl(ERASE1/ERASE2)` -> core `nand_wait()`; driver adds no wait of its own.
+- Driver is `exec_op` only (#268): the core's `nand_*_op` helpers build CMD/ADDR/DATA/WAITRDY lists, `al_nand_exec_op` maps each onto the command FIFO and returns the first error (`op_err` latch, `legacy.*` callbacks and wrapped `waitfunc` are gone).
+- `ecc.write_page` = `al_nand_ecc_write_page`:
+  1. `ecc_set_enabled(1)`
+  2. `nand_prog_page_begin_op`: CMD SEQIN, ADDR, DATA_OUT(4096) -> `al_nand_write_words` (TX on, WP off)
+  3. `nand_change_write_column_op(writesize + ecc_offset, al_nand_parity_marker, ecc_bytes)`: CMD RNDIN, ADDR, DATA_OUT carrying the marker -> `WAIT_CYCLE_COUNT` + `SPARE_WRITE_COUNT(ecc_bytes)` + FIFO drain
+  4. WP on, TX off, ECC off (also on error)
+  5. `nand_prog_page_end_op`: CMD PAGEPROG (-> `WAIT_FOR_READY` + `wait_dev_ready`), WAITRDY, core status read -> `-EIO` on FAIL
+- Data-out = `al_nand_wait_for_irq(BUF_WRRDY)` (20 ms) per codeword -> `al_nand_data_buff_write` -> 32-bit writes to `obj->data_buff_base`; `force_8bit` data-out (SET FEATURES) = one `STATUS_WRITE` entry per byte.
+- Erase: CMD ERASE1, ADDR, CMD ERASE2 (-> `wait_dev_ready`), WAITRDY(tBERS), core status read.
+- `check_only` refuses sequential cache read, a bare DATA_IN (data_only_read probe) and non-8-bit data-out not a multiple of 4.
 
 ### Where a failure is swallowed
 
 STATUS: W1-W5, W7, R1, R2 FIXED in code (latch + checked hooks, `0bb1fbc` `bad84b2` `9a2c4ff` `9fb865d`, HAL `88b0c7a`); **no hardware run yet**. Rows below describe the pre-fix defect and the line it was at.
-- Design: `cmd_ctrl`/`read_buf`/`read_byte`/`write_buf` latch into `op_err` (`al_nand_err_set`); every int hook (`ecc.{read,write}_page{,_raw}`, `ecc.{read,write}_oob`, wrapped `waitfunc`) reports + clears it (`al_nand_err_report`). Failed reads return `0xff` (has `NAND_STATUS_FAIL`), never a stale word.
+- Design at the time: a latch (`op_err`) reported by every int hook. Superseded by exec_op (#268): every step returns its error. Failed reads still poison the buffer with `0xff`, never a stale word.
 - Not fixed: W6 (entry still has no error path; the FIFO-drain wait after it, `:656`, catches a stuck FIFO), W8 (readback cannot tell "no parity" from "never programmed"), W9 (WP# order), erased-page test (s5), #275 layout.
 
 | # | point | file:line | effect |
