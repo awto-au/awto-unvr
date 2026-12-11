@@ -4,7 +4,7 @@ Optional property on the al_eth 10G port node (`ethernet@fc200000`, matched by `
 
 ## Owner node
 - Port node, not a serdes node: the lane taps are a property of this board's port-to-cage trace, and this is the node al_eth already matches (`al_eth_mac_of_node()`).
-- The SerDes group has no DT node in this tree; the group is shared by lanes with different channels.
+- The SerDes node is a PHY provider (docs/dt-serdes-phy.md, #409), but the group is shared by lanes with different channels, so taps stay per port.
 
 ## Binding
 ```
