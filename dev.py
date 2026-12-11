@@ -997,8 +997,8 @@ def cmd_build_uboot(extra: list[str]) -> int:
     return _run_script("scripts/uboot-build.py", extra)
 
 
-KERNEL_VARIANTS = ("debug", "perf")
-KERNEL_ARGS = "[--kernel debug|perf]"
+KERNEL_VARIANTS = ("debug", "perf", "kasan")
+KERNEL_ARGS = "[--kernel debug|perf|kasan]"
 
 
 def _kernel_variant(extra: list[str]) -> list[str]:
@@ -1021,10 +1021,12 @@ def _kernel_variant(extra: list[str]) -> list[str]:
         sys.exit(
             f"--kernel must be one of {'|'.join(KERNEL_VARIANTS)}, got {variant!r}"
         )
+    os.environ.pop("AWTO_PERF_BUILD", None)
+    os.environ.pop("AWTO_KASAN_BUILD", None)
     if variant == "perf":
         os.environ["AWTO_PERF_BUILD"] = "1"
-    else:
-        os.environ.pop("AWTO_PERF_BUILD", None)
+    elif variant == "kasan":
+        os.environ["AWTO_KASAN_BUILD"] = "1"
     log(f"kernel variant: {variant}")
     return out
 

@@ -142,6 +142,37 @@ DEBUG_SYMS = (
     "FAIL_PAGE_ALLOC",
     "FAIL_MAKE_REQUEST",
 )
+# #414 hunt: everything that catches stack/IRQ-path corruption early.
+EXTRA_DEBUG = (
+    "DEBUG_LIST",
+    "DEBUG_SG",
+    "DEBUG_VM",
+    "DEBUG_VIRTUAL",
+    "DEBUG_IRQFLAGS",
+    "DEBUG_SHIRQ",
+    "DEBUG_PREEMPT",
+    "SLUB_DEBUG_ON",
+    "KFENCE",
+    "SCHED_STACK_END_CHECK",
+    "STACKPROTECTOR_STRONG",
+    "GENERIC_IRQ_DEBUGFS",
+    "PANIC_ON_OOPS",
+    "DEBUG_OBJECTS_FREE",
+    "DEBUG_OBJECTS_RCU_HEAD",
+    "FTRACE",
+    "FUNCTION_TRACER",
+    "IRQSOFF_TRACER",
+    "PREEMPT_TRACER",
+    "KPROBES",
+    "KPROBE_EVENTS",
+    "PSTORE_RAM",
+    "PSTORE_CONSOLE",
+    "PSTORE_FTRACE",
+    "DEBUG_FS",
+    "SOFTLOCKUP_DETECTOR",
+    "DETECT_HUNG_TASK",
+)
+EXTRA_OFF = ("PM_DEBUG",)
 # Perf-only extra --disables: lock debugging PROVE_LOCKING selected (prompted
 # symbols survive olddefconfig on their own), and SW PAN (#353).
 PERF_DISABLE = (
@@ -507,6 +538,14 @@ def configure():
             *(a for sym in PERF_DISABLE for a in ("--disable", sym) if PERF_LIKE),
         ]
     )
+    if not PERF_LIKE:
+        # #414 instrumentation, debug/kasan only; perf stays clean (#353).
+        run(
+            [cfg, "--file", os.path.join(KOUT, ".config")]
+            + [a for sym in EXTRA_DEBUG for a in ("--enable", sym)]
+            + [a for sym in EXTRA_OFF for a in ("--disable", sym)]
+            + ["--set-val", "PANIC_ON_OOPS_VALUE", "1"]
+        )
     if VARIANT == "maint":
         # No modules in the initramfs: watchdog + ramoops must be =y. XZ keeps
         # the Image under IMAGE_MAX.
@@ -659,6 +698,7 @@ def configure():
             "CONFIG_FUNCTION_TRACER=y",
             "CONFIG_FUNCTION_GRAPH_TRACER=y",
             "CONFIG_DYNAMIC_FTRACE=y",
+            *(f"CONFIG_{sym}=y" for sym in EXTRA_DEBUG),
         ):
             if sym not in dotcfg:
                 log(
