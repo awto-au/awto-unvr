@@ -1043,7 +1043,11 @@ int ft_board_setup(void *blob, struct bd_info *bd)
 #define SP805_LOCK	0xC00
 #define SP805_UNLOCK	0x1ACCE551
 
-/* Max load @ sbclk 500 MHz: 8.6 s to IRQ + 8.6 s to SoC reset. */
+/*
+ * Reset after 2 x load / sbclk 500 MHz. 5 s = 2.5 x the slowest guarded stage (U-Boot clock/L2 apply
+ * ~2 s, bootm -> kernel sp805 probe ~2.7 s); a miss logs nothing, so keep it short (#29, #410).
+ */
+#define SP805_LOAD_5S	1250000000U
 static void sp805_arm(u32 load)
 {
 	void __iomem *wdt = (void __iomem *)SP805_WDT_BASE;
@@ -1071,7 +1075,7 @@ int board_late_init(void)
 	/* DDR retrain first (it reboots into the unpacked U-Boot), then clock/L2 env (#29). */
 	al_ddrtrain_boot_apply();
 	/* SP805 covers a clock/L2 setting that hangs: one-shot keys are already cleared (#29) */
-	sp805_arm(0xffffffff);
+	sp805_arm(SP805_LOAD_5S);
 	al_cpupll_boot_apply();
 	al_pcie_snoop_fix();
 	/*
@@ -1305,12 +1309,12 @@ void reset_cpu(void)
  * Hand Linux a RUNNING SP805 so a hang anywhere after this resets the box (#410):
  * early boot, initrd, or a panic whose restart path hangs. Linux sp805_wdt (=y)
  * sees it enabled, keeps it fed until systemd's RuntimeWatchdog takes over.
- * Max load 0xffffffff @ sbclk 500 MHz = 8.6 s to IRQ + 8.6 s to reset. `wdt_os=off` skips.
+ * Resets 5 s after arming (SP805_LOAD_5S) unless fed. `wdt_os=off` skips.
  */
 void board_preboot_os(void)
 {
 	if (!strcmp(env_get("wdt_os") ?: "", "off"))
 		return;
-	sp805_arm(0xffffffff);
-	printf("sp805: armed for the OS, reset in ~17 s unless fed (wdt_os=off skips)\n");
+	sp805_arm(SP805_LOAD_5S);
+	printf("sp805: armed for the OS, reset in ~5 s unless fed (wdt_os=off skips)\n");
 }
