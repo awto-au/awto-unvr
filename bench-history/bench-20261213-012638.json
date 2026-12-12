@@ -1,0 +1,138 @@
+{
+  "timestamp": "2026-12-13T01:26:38+11:00",
+  "commit": "47c468c-dirty",
+  "host": "192.168.25.41",
+  "kernel": "7.4.0-rc6-perf-205d052-dirty+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-205d052-dirty+, al_eth_1g vermagic=7.4.0-rc6-perf-205d052-dirty+ running=7.4.0-rc6-perf-205d052-dirty+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": false,
+      "detail": "speed=-1 carrier=0 oper=down"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": true,
+      "detail": "no trouble lines"
+    },
+    {
+      "name": "eth 1G",
+      "ok": false,
+      "detail": "couldn't get IP for enp0s1"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "9.38 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "6.19 Gbits/sec"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "631.2 MB/s (32.0MB in 0.05s)"
+    },
+    {
+      "name": "sata sda",
+      "ok": true,
+      "detail": "224.2 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "235.8 MB/sec"
+    },
+    {
+      "name": "usb sdb",
+      "ok": true,
+      "detail": "337.9 MB/sec"
+    },
+    {
+      "name": "usb sdb link",
+      "ok": true,
+      "detail": "5000 Mb/s negotiated"
+    },
+    {
+      "name": "net-ceiling 1x host->box",
+      "ok": true,
+      "detail": "9401 Mb/s (1175 MB/s) cpu host 12% box 58%"
+    },
+    {
+      "name": "net-ceiling 1x box->host",
+      "ok": true,
+      "detail": "9412 Mb/s (1177 MB/s) cpu host 9% box 26%"
+    },
+    {
+      "name": "net-ceiling 4x host->box",
+      "ok": true,
+      "detail": "9414 Mb/s (1177 MB/s) cpu host 12% box 103%"
+    },
+    {
+      "name": "net-ceiling 4x box->host",
+      "ok": true,
+      "detail": "9414 Mb/s (1177 MB/s) cpu host 9% box 34%"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 70102 iops, pq0 20000 tests 0 fail 68319 iops, xor0 20000 tests 0 fail 68618 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 152 fail 19 iops, pq0 300 tests 283 fail 10 iops, xor0 300 tests 266 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "link enp0s2 speed Mbps": 10000.0,
+    "eth 10G host->box": 9380.0,
+    "eth 10G box->host": 6190.0,
+    "crypto xts(aes) [xts-aes-ce]": 631.1868142549527,
+    "sata sda": 224.2,
+    "sata sdc": 235.76,
+    "usb sdb": 337.88,
+    "usb sdb link": 5000.0,
+    "net-ceiling 1x host->box": 1175.171782853665,
+    "net-ceiling 1x box->host": 1176.513427028134,
+    "net-ceiling 4x host->box": 1176.6982474028182,
+    "net-ceiling 4x box->host": 1176.7848981228046,
+    "dma dma0chan0 copy iops": 70102.13,
+    "dma dma0chan0 xor iops": 68618.4,
+    "dma dma0chan0 pq iops": 68318.6
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-205d052-dirty+",
+    "eth 1G v6 exthdr": "skipped: no global IPv6 on enp6s0",
+    "eth 10G v6 exthdr": "skipped: no global IPv6 on enp6s0",
+    "net-ceiling": "box enp0s2 192.168.25.41 74:ac:b9:41:a8:12 10000 Mb/s <-> host enp6s0 10000 Mb/s, neigh: 192.168.25.41 dev enp5s0 lladdr 74:ac:b9:41:a8:12 STALE \n192.168.25.41 dev enp6s0 lladdr 74:ac:b9:41:a8:12 REACHABLE",
+    "net-ceiling nic-bytes": "host enp6s0 rx +24.6 GB tx +23.6 GB; box enp0s2 rx +24.4 GB tx +24.4 GB"
+  },
+  "all_ok": false
+}

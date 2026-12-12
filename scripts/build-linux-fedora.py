@@ -192,6 +192,9 @@ PERF_DISABLE = (
     "ARM64_SW_TTBR0_PAN",
     # Zeroes every TCP send page; boot `init_on_alloc=1` restores it (#353).
     "INIT_ON_ALLOC_DEFAULT_ON",
+    # Fedora-base debug options; the #414 hunt is closed (#29).
+    "KFENCE",
+    "DEBUG_LIST",
 )
 # Must be absent from a perf .config after olddefconfig.
 PERF_MUST_BE_OFF = (
