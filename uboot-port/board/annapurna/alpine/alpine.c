@@ -1037,6 +1037,32 @@ int ft_board_setup(void *blob, struct bd_info *bd)
  * any AHCI or eth DMA). Enumerates PCI as a side effect; later `scsi scan`
  * reuses it. Verified: SMCC 0x110 -> 0x3 on all 6 internal devices (#74).
  */
+#define SP805_WDT_BASE	0xfd88c000UL
+#define SP805_LOAD	0x000
+#define SP805_CTRL	0x008	/* INTEN|RESEN = 0x3 */
+#define SP805_LOCK	0xC00
+#define SP805_UNLOCK	0x1ACCE551
+
+/* Max load @ sbclk 500 MHz: 8.6 s to IRQ + 8.6 s to SoC reset. */
+static void sp805_arm(u32 load)
+{
+	void __iomem *wdt = (void __iomem *)SP805_WDT_BASE;
+
+	writel(SP805_UNLOCK, wdt + SP805_LOCK);
+	writel(load, wdt + SP805_LOAD);
+	writel(0x3, wdt + SP805_CTRL);
+	writel(0, wdt + SP805_LOCK);
+}
+
+static void sp805_stop(void)
+{
+	void __iomem *wdt = (void __iomem *)SP805_WDT_BASE;
+
+	writel(SP805_UNLOCK, wdt + SP805_LOCK);
+	writel(0, wdt + SP805_CTRL);
+	writel(0, wdt + SP805_LOCK);
+}
+
 void al_cpupll_boot_apply(void);	/* al_cpupll.c (#29) */
 void al_ddrtrain_boot_apply(void);	/* al_ddr/ddrtrain_cmd.c (#393) */
 
@@ -1044,6 +1070,8 @@ int board_late_init(void)
 {
 	/* DDR retrain first (it reboots into the unpacked U-Boot), then clock/L2 env (#29). */
 	al_ddrtrain_boot_apply();
+	/* SP805 covers a clock/L2 setting that hangs: one-shot keys are already cleared (#29) */
+	sp805_arm(0xffffffff);
 	al_cpupll_boot_apply();
 	al_pcie_snoop_fix();
 	/*
@@ -1055,6 +1083,7 @@ int board_late_init(void)
 	 * now, so there is no consumer to serve. Reset it only via the deliberate
 	 * `rtcinit` command, and only once the SDA-hold is genuinely fixed (#78/#86).
 	 */
+	sp805_stop();	/* survived the clock change; prompt use must not reset */
 	return 0;
 }
 
@@ -1262,7 +1291,6 @@ void al_eth_flr_all(void)	/* also ddrtrain_cmd.c (#393) */
  * (256 counts) then RESEN fires the SoC reset. FLR eth first (see above).
  * wdt0 @0xfd88c000: Load 0x000, Control 0x008 (INTEN|RESEN=0x3), Lock 0xC00.
  */
-#define SP805_WDT_BASE	0xfd88c000UL
 void reset_cpu(void)
 {
 	al_eth_flr_all();	/* hand stock CLEAN eth across the warm reset */
@@ -1281,13 +1309,8 @@ void reset_cpu(void)
  */
 void board_preboot_os(void)
 {
-	void __iomem *wdt = (void __iomem *)SP805_WDT_BASE;
-
 	if (!strcmp(env_get("wdt_os") ?: "", "off"))
 		return;
-	writel(0x1ACCE551, wdt + 0xC00);	/* unlock */
-	writel(0xffffffff, wdt + 0x000);	/* load */
-	writel(0x3, wdt + 0x008);		/* INTEN|RESEN */
-	writel(0, wdt + 0xC00);			/* relock */
+	sp805_arm(0xffffffff);
 	printf("sp805: armed for the OS, reset in ~17 s unless fed (wdt_os=off skips)\n");
 }
