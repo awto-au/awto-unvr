@@ -1,0 +1,32 @@
+{
+  "timestamp": "2026-12-12T23:54:10+11:00",
+  "commit": "a6a332e-dirty",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "eth 1G",
+      "ok": false,
+      "detail": "couldn't get IP for enp0s1"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "9.10 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "6.79 Gbits/sec"
+    }
+  ],
+  "metrics": {
+    "eth 10G host->box": 9100.0,
+    "eth 10G box->host": 6790.0
+  },
+  "info": {
+    "eth 1G v6 exthdr": "skipped: no global IPv6 on enp6s0",
+    "eth 10G v6 exthdr": "skipped: no global IPv6 on enp6s0"
+  },
+  "all_ok": false
+}
