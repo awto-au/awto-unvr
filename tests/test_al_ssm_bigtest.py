@@ -31,7 +31,8 @@ def test_hw_by_driver_name_and_registered():
     for drv in re.findall(r'\{ "([\w-]+-al-ssm)"', SRC):
         assert f'"{drv}"' in SSM
     assert "cbc-aes-al-ssm" in SRC and "xts-aes-al-ssm" in SRC
-    assert "al-ssm" not in re.search(r'"(\w+\(aes-generic\))"', SRC).group(1)
+    for sw in re.findall(r'"(cbc-aes-neon|xts-aes-ce)"', SRC):
+        assert "al-ssm" not in sw
 
 
 def test_fails_load_and_prints_before_submit():

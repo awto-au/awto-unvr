@@ -79,10 +79,10 @@ def test_defaults_sit_inside_the_hw_budget():
     assert DESC_LEN < 0x10000  # 16-bit descriptor length field
 
 
-def test_64k_paged_request_exceeds_the_default_budget():
-    paged16 = count_bufs([PAGE] * 16, 16 * PAGE)
-    assert paged16 == 16 > PROVEN_BUFS  # the shape that stalled
-    assert count_bufs([PAGE] * 15, 15 * PAGE) == PROVEN_BUFS  # proven shape fits
+def test_64k_request_exceeds_the_default_byte_cap():
+    assert PROVEN_BYTES < 64 * 1024  # 64 KiB hangs the engine (#417)
+    assert PROVEN_BYTES % 16 == 0  # block aligned
+    assert count_bufs([PAGE] * 16, PROVEN_BYTES + 16) == 16
     assert 16 * PAGE > PROVEN_BYTES
 
 
@@ -95,7 +95,7 @@ def test_max_buffers_per_direction_arithmetic():
 
 def test_count_model_matches_split_and_short_lists():
     assert count_bufs([64 * 1024], 64 * 1024) == 2  # one entry splits in two
-    assert count_bufs([PAGE] * 15 + [PAGE - 16], 65520) == 16  # 65520 paged
+    assert count_bufs([PAGE] * 15 + [PAGE - 16], 65520) == 16  # 65520 paged, engine OK
     assert count_bufs([PAGE] * 15, 65520) is None  # old test bug: list too short
     assert count_bufs([PAGE] * 4, 100) == 1  # entries past nbytes are ignored
 

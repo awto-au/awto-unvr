@@ -43,12 +43,11 @@
 #define AL_SSM_RESERVED_DESCS	4
 #define AL_SSM_MAX_DATA_BUFS	(AL_SSM_MAX_SRC_DESCS - AL_SSM_RESERVED_DESCS)
 /*
- * Largest request shape proven on the engine (#417): 15 buffers, 60 KiB. A
- * 16-buffer 64 KiB request stalled; the limit that tripped is unknown, so the
- * defaults stay at the proven shape (module params raise them for bisecting).
+ * Engine limits proven on hardware (#417): 16 buffers, 65520 bytes. A request of
+ * 64 KiB (65536) or more hangs the engine (16-bit byte count), contiguous or not.
  */
-#define AL_SSM_PROVEN_BUFS	15
-#define AL_SSM_PROVEN_BYTES	(60 * 1024)
+#define AL_SSM_PROVEN_BUFS	16
+#define AL_SSM_PROVEN_BYTES	(64 * 1024 - 16)
 #define RING_BYTES		(AL_SSM_RING_SIZE * sizeof(union al_udma_desc))
 
 /*
