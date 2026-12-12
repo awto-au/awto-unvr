@@ -86,20 +86,31 @@ exc_common:
  * S8 timer IRQ handler (EL2h): disable CNTV, ack + EOI via ICC (group 1, else group 0),
  * count in irq_count[core] (INTID 27) or irq_count[4+core] (anything else). Uses x0-x2 only.
  */
+	.macro	dbg ch
+	ldr	x2, =0xfd883000
+99:	ldr	w1, [x2, #0x14]
+	tbz	w1, #5, 99b
+	mov	w1, #\ch
+	str	w1, [x2]
+	.endm
 irq_handler:
 	stp	x0, x1, [sp, #-32]!
 	str	x2, [sp, #16]
+	dbg	'I'
 	msr	cntv_ctl_el0, xzr
 	isb
 	mrs	x0, S3_0_C12_C12_0	/* ICC_IAR1_EL1 */
+	dbg	'A'
 	cmp	x0, #1020
 	b.lo	1f
+	dbg	'S'
 	mrs	x0, S3_0_C12_C8_0	/* ICC_IAR0_EL1 */
 	cmp	x0, #1020
 	b.hs	3f
 	msr	S3_0_C12_C8_1, x0	/* ICC_EOIR0_EL1 */
 	b	2f
 1:	msr	S3_0_C12_C12_1, x0	/* ICC_EOIR1_EL1 */
+	dbg	'E'
 2:	mrs	x1, mpidr_el1
 	and	x1, x1, #3
 	cmp	x0, #27

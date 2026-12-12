@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 LOG = REPO / "tmp/logs/unvr-console.log"
 OUT = REPO / "tmp/logs/boottest-run.log"
-WAIT_S = 45  # boot ~25 s + payload ~12 s + SP805 17 s hang guard fires -> 45 s
+WAIT_S = 100  # boot ~25 s + SOAK payload ~60 s + margin; hang guard resets at ~17 s of silence
 
 
 def dev(*a):

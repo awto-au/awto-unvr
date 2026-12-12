@@ -691,10 +691,15 @@ found:
 	if (!gic_wait_clear(r + 0x0, 1U << 3))	/* GICR_CTLR.RWP */
 		return 4;
 	STEP("ICC enables");
+	__asm__ volatile("msr daifset, #0xf");
+	STEP("ICC_PMR");
 	WR(S3_0_C4_C6_0, 0xff);	/* ICC_PMR_EL1 */
+	STEP("ICC_BPR1");
 	WR(S3_0_C12_C12_3, 0);	/* ICC_BPR1_EL1 */
-	WR(S3_0_C12_C12_6, 1);	/* ICC_IGRPEN0_EL1 */
+	STEP("ICC_IGRPEN0");
+	STEP("ICC_IGRPEN1");
 	WR(S3_0_C12_C12_7, 1);	/* ICC_IGRPEN1_EL1 */
+	STEP("HCR_EL2 IMO|FMO");
 	WR(hcr_el2, RD(hcr_el2) | (1 << 4) | (1 << 3));	/* IMO | FMO: IRQ/FIQ taken at EL2 */
 	WR(cntv_ctl_el0, 0);
 	ISB();
@@ -729,7 +734,8 @@ static const struct s8var s8vars[] = {
 	{ "G long taken", S8_LONG_US, 0, S8_ITERS_LONG, 1 },
 	{ "H long+settle taken", S8_LONG_US, S7_SETTLE_US, S8_ITERS_LONG, 1 },
 };
-#define NVAR8 (int)(sizeof(s8vars) / sizeof(s8vars[0]))
+/* E-H (IRQ taken) disabled: IGROUPR0 is RAZ/WI from NS, PPI 27 stays group 0, taking it hangs */
+#define NVAR8 4
 
 static u64 run_s8(int core, int v)
 {
@@ -975,6 +981,30 @@ static void s8_stage(void)
 
 		pr("S8 probe ok mismatches=%u\n", U(m));
 		fails += m;
+	}
+	{
+		u64 spsel, daif, hcr, m;
+
+		__asm__ volatile("mrs %0, spsel" : "=r"(spsel));
+		__asm__ volatile("mrs %0, daif" : "=r"(daif));
+		hcr = RD(hcr_el2);
+		{
+			u64 t = cnt();
+
+			pr("S8 diag: IGROUPR0=%x ISENABLER0=%x ICC_SRE=%x ICC_PMR=%x ICC_IGRPEN1=%x\n",
+			   U(r32(rd0 + GICR_SGI + 0x80)), U(r32(rd0 + GICR_SGI + 0x100)), U(RD(S3_4_C12_C9_5)),
+			   U(RD(S3_0_C4_C6_0)), U(RD(S3_0_C12_C12_7)));
+			WR(cntv_tval_el0, us_to_ticks(8));
+			WR(cntv_ctl_el0, 1);
+			while (cnt() - t < us_to_ticks(100))
+				;
+			pr("S8 diag: pending HPPIR1=%u ISPENDR0=%x\n", U(RD(S3_0_C12_C12_2)), U(r32(rd0 + GICR_SGI + 0x200)));
+			WR(cntv_ctl_el0, 0);
+		}
+		pr("S8 probe-taken: SPSel=%u DAIF=%x HCR_EL2=%x vbar=%x (hang here = IRQ taken but not returning)\n", U(spsel), U(daif),
+		   U(hcr), U(RD(vbar_el2)));
+		m = 0;
+		pr("S8 probe-taken ok mismatches=%u irq0=%u\n", U(m), U(irq_count[0]));
 	}
 	for (int v = 0; v < NVAR8; v++) {
 		const struct s8var *s = &s8vars[v];
