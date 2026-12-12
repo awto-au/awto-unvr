@@ -477,8 +477,37 @@ _TERMINALS = (
 )
 
 
+def _console_window_open() -> bool:
+    """True if a window already runs `dev.py console-attach` (one window only)."""
+    r = subprocess.run(
+        ["pgrep", "-f", f"{Path(__file__).resolve()} console-attach"],
+        capture_output=True,
+        check=False,
+    )
+    return r.returncode == 0
+
+
+# Commands that touch the box: the console window opens before they run.
+_HW_COMMANDS = frozenset(
+    {
+        "boot-next",
+        "stability-ab",
+        "uboot-test",
+        "chainload",
+        "flash-uboot-linux",
+        "deploy-ssd",
+        "reboot-loop",
+        "overhead-bench",
+        "bench-all",
+    }
+)
+
+
 @command("open a titled terminal window attached to the console", kind="action")
 def cmd_console_window(extra: list[str]) -> int:
+    if _console_window_open():
+        log("console window already open")
+        return 0
     if not _console_pid() and cmd_console([]) != 0:
         return 1
     for name, argv in _TERMINALS:
@@ -2466,6 +2495,12 @@ def main(argv: list[str] | None = None) -> int:
         arg = f" {meta['args']}" if meta["args"] else ""
         print(f"./dev.py {name}{arg}\n\n{meta['summary']}")
         return 0
+    if (
+        name in _HW_COMMANDS
+        and os.environ.get("DISPLAY")
+        and not os.environ.get("NO_CONSOLE_WINDOW")
+    ):
+        cmd_console_window([])
     rc = meta["fn"](extra)
     return 0 if rc == SKIPPED else rc
 
