@@ -89,7 +89,11 @@ pub fn parse_udp(text: &str) -> Option<Udp> {
         let total: i64 = parts.next()?.parse().ok()?;
         let loss_pct = t
             .get(i + 1)
-            .and_then(|x| x.trim_matches(|c| c == '(' || c == ')' || c == '%').parse::<f64>().ok())
+            .and_then(|x| {
+                x.trim_matches(|c| c == '(' || c == ')' || c == '%')
+                    .parse::<f64>()
+                    .ok()
+            })
             .unwrap_or(if total > 0 {
                 100.0 * lost as f64 / total as f64
             } else {

@@ -133,7 +133,8 @@ impl Point {
                 _ => None,
             },
             Metric::Ec => self.ec_delta.map(|v| v as f64),
-            Metric::UdpLoss => Some(self.loss_pct),
+            // -1.0 marks a failed iperf3 run: no data, never a score.
+            Metric::UdpLoss => (self.loss_pct >= 0.0).then_some(self.loss_pct),
             Metric::Throughput => Some(self.mbps),
         }
     }
@@ -363,7 +364,26 @@ pub fn run(r: &Runner, cfg: &Cfg) -> Result<i32, String> {
         let linked = if mismatch.is_some() {
             false
         } else {
-            port.bounce(r)?.exit_code() == 0
+            let up = port.bounce(r)?.exit_code() == 0;
+            // Carrier up != forwarding: the switch relearns in ~4 s. 10 pings x 1 s
+            // = 2.5x that; the runner limit (12 s) covers the loop. Expiry warns, never aborts.
+            if up && !cfg.server.is_empty() && !matches!(cfg.load, Load::None) {
+                let cmd = format!(
+                    "ok=0; for i in $(seq 10); do ping -c1 -W1 -I {} {} >/dev/null 2>&1 && ok=1 && break; done; echo $ok",
+                    cfg.iface, cfg.server
+                );
+                let ready = r
+                    .run_ok(
+                        &cmd,
+                        std::time::Duration::from_secs(12),
+                        "wait peer reachable",
+                    )
+                    .unwrap_or_default();
+                if ready.trim() != "1" {
+                    eprintln!("WARNING: {} unreachable 10 s after the bounce", cfg.server);
+                }
+            }
+            up
         };
         if let Some(m) = &mismatch {
             note.push_str(&format!("{m} - NOT bounced, NOT measured "));

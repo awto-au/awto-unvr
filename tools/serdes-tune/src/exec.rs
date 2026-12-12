@@ -79,7 +79,8 @@ impl Runner {
                     Some(pw) => {
                         let mut c = Command::new("sshpass");
                         c.arg("-p").arg(pw).arg("ssh");
-                        c.arg("-o").arg("PreferredAuthentications=password")
+                        c.arg("-o")
+                            .arg("PreferredAuthentications=password")
                             .arg("-o")
                             .arg("PubkeyAuthentication=no");
                         ssh_args(&mut c);

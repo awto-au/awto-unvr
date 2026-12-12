@@ -76,7 +76,10 @@ impl Args {
     }
 
     pub fn opt(&self, name: &str) -> Option<&str> {
-        self.vals.get(name).and_then(|v| v.last()).map(|s| s.as_str())
+        self.vals
+            .get(name)
+            .and_then(|v| v.last())
+            .map(|s| s.as_str())
     }
 
     pub fn str_or(&self, name: &str, default: &str) -> String {

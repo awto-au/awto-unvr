@@ -99,7 +99,11 @@ pub fn now_iso8601() -> String {
             }
         }
     }
-    utc_iso8601(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default())
+    utc_iso8601(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
 }
 
 fn utc_iso8601(d: Duration) -> String {

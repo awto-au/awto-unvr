@@ -108,7 +108,11 @@ const XCVR_CODES: [(usize, u8, &str); 60] = [
 ];
 
 const OPTIONS: [(usize, u8, &str); 15] = [
-    (64, 6, "High Power Level 4 declaration (max power in A2h byte 66)"),
+    (
+        64,
+        6,
+        "High Power Level 4 declaration (max power in A2h byte 66)",
+    ),
     (64, 5, "High Power Level 3 or 4 declaration"),
     (64, 4, "Paging implemented (A2h byte 127 page select)"),
     (64, 3, "Internal retimer or CDR"),
@@ -182,7 +186,13 @@ pub struct Eeprom {
 
 fn ascii(b: &[u8]) -> String {
     b.iter()
-        .map(|&c| if (0x20..0x7f).contains(&c) { c as char } else { '.' })
+        .map(|&c| {
+            if (0x20..0x7f).contains(&c) {
+                c as char
+            } else {
+                '.'
+            }
+        })
         .collect::<String>()
         .trim_end()
         .to_string()
@@ -323,14 +333,26 @@ fn identity(b: &[u8], o: &mut String) {
         o.push_str(&format!("  wavelength            {} nm\n", u16be(b, 60)));
     }
 
-    o.push_str(&format!("  vendor                {:?}\n", ascii(&b[20..36])));
+    o.push_str(&format!(
+        "  vendor                {:?}\n",
+        ascii(&b[20..36])
+    ));
     o.push_str(&format!(
         "  vendor OUI            {:02x}:{:02x}:{:02x}\n",
         b[37], b[38], b[39]
     ));
-    o.push_str(&format!("  vendor PN             {:?}\n", ascii(&b[40..56])));
-    o.push_str(&format!("  vendor rev            {:?}\n", ascii(&b[56..60])));
-    o.push_str(&format!("  vendor SN             {:?}\n", ascii(&b[68..84])));
+    o.push_str(&format!(
+        "  vendor PN             {:?}\n",
+        ascii(&b[40..56])
+    ));
+    o.push_str(&format!(
+        "  vendor rev            {:?}\n",
+        ascii(&b[56..60])
+    ));
+    o.push_str(&format!(
+        "  vendor SN             {:?}\n",
+        ascii(&b[68..84])
+    ));
     let d = ascii(&b[84..92]);
     o.push_str(&format!(
         "  date code             {d:?}  (20{}-{}-{} lot {:?})\n",
@@ -445,7 +467,9 @@ fn slope(b: &[u8], off: usize) -> f64 {
 
 fn f32be(b: &[u8], off: usize) -> f64 {
     f32::from_bits(
-        ((b[off] as u32) << 24) | ((b[off + 1] as u32) << 16) | ((b[off + 2] as u32) << 8)
+        ((b[off] as u32) << 24)
+            | ((b[off + 1] as u32) << 16)
+            | ((b[off + 2] as u32) << 8)
             | b[off + 3] as u32,
     ) as f64
 }
@@ -524,12 +548,8 @@ fn thresholds(a2: &[u8], cal: &Cal, o: &mut String) {
     let temp = |b: &[u8], off: usize| format!("{:.2} C", cal.temp_c(s16be(b, off)));
     let volt = |b: &[u8], off: usize| format!("{:.3} V", cal.vcc_v(u16be(b, off)));
     let bias = |b: &[u8], off: usize| format!("{:.2} mA", cal.bias_ma(u16be(b, off)));
-    let txp = |b: &[u8], off: usize| {
-        format!("{} dBm", mw_to_dbm(cal.txpwr_mw(u16be(b, off))))
-    };
-    let rxp = |b: &[u8], off: usize| {
-        format!("{} dBm", mw_to_dbm(cal.rxpwr_mw(u16be(b, off))))
-    };
+    let txp = |b: &[u8], off: usize| format!("{} dBm", mw_to_dbm(cal.txpwr_mw(u16be(b, off))));
+    let rxp = |b: &[u8], off: usize| format!("{} dBm", mw_to_dbm(cal.rxpwr_mw(u16be(b, off))));
     row(o, "temperature", 0, &temp);
     row(o, "Vcc", 8, &volt);
     row(o, "TX bias", 16, &bias);
@@ -538,7 +558,11 @@ fn thresholds(a2: &[u8], cal: &Cal, o: &mut String) {
     let laser: u32 = a2[40..56].iter().map(|&x| x as u32).sum();
     o.push_str(&format!(
         "  optional laser-temp / TEC thresholds (bytes 40-55): {}\n",
-        if laser == 0 { "all zero (not implemented)" } else { "present, see --hex" }
+        if laser == 0 {
+            "all zero (not implemented)"
+        } else {
+            "present, see --hex"
+        }
     ));
 }
 
@@ -554,11 +578,7 @@ fn realtime(a2: &[u8], cal: &Cal, o: &mut String) {
     let t = cal.temp_c(s16be(a2, 96));
     o.push_str(&format!(
         "  temperature   {t:>10.2} C{}\n",
-        inside(
-            t,
-            cal.temp_c(s16be(a2, 2)),
-            cal.temp_c(s16be(a2, 0))
-        )
+        inside(t, cal.temp_c(s16be(a2, 2)), cal.temp_c(s16be(a2, 0)))
     ));
     let v = cal.vcc_v(u16be(a2, 98));
     o.push_str(&format!(
@@ -574,21 +594,13 @@ fn realtime(a2: &[u8], cal: &Cal, o: &mut String) {
     o.push_str(&format!(
         "  TX power      {:>10} dBm ({tp:.4} mW){}\n",
         mw_to_dbm(tp),
-        inside(
-            tp,
-            cal.txpwr_mw(u16be(a2, 26)),
-            cal.txpwr_mw(u16be(a2, 24))
-        )
+        inside(tp, cal.txpwr_mw(u16be(a2, 26)), cal.txpwr_mw(u16be(a2, 24)))
     ));
     let rp = cal.rxpwr_mw(u16be(a2, 104));
     o.push_str(&format!(
         "  RX power      {:>10} dBm ({rp:.4} mW){}\n",
         mw_to_dbm(rp),
-        inside(
-            rp,
-            cal.rxpwr_mw(u16be(a2, 34)),
-            cal.rxpwr_mw(u16be(a2, 32))
-        )
+        inside(rp, cal.rxpwr_mw(u16be(a2, 34)), cal.rxpwr_mw(u16be(a2, 32)))
     ));
     if u16be(a2, 106) != 0 || u16be(a2, 108) != 0 {
         o.push_str(&format!(
@@ -722,9 +734,7 @@ fn enhanced_features(a2: &[u8], o: &mut String) {
         (a2[60] >> 3) & 0x3
     ));
     if !bit(a2[60], 0) && !bit(a2[60], 1) {
-        o.push_str(
-            "           -> module implements NO Tx input EQ control; byte 114 is inert.\n",
-        );
+        o.push_str("           -> module implements NO Tx input EQ control; byte 114 is inert.\n");
     }
     o.push_str(&format!(
         "  byte 61 = 0x{:02x}  max adaptive Tx input EQ settling time {} ms\n",
@@ -773,7 +783,10 @@ fn calibration_constants(a2: &[u8], cal: &Cal, o: &mut String) {
     );
     o.push_str(&format!(
         "  Rx_PWR(0..4)  {:?}\n",
-        cal.rx_pwr.iter().map(|v| format!("{v:.6e}")).collect::<Vec<_>>()
+        cal.rx_pwr
+            .iter()
+            .map(|v| format!("{v:.6e}"))
+            .collect::<Vec<_>>()
     ));
     o.push_str(&format!(
         "  Tx_I   slope {:.4} offset {:.0}\n  Tx_PWR slope {:.4} offset {:.0}\n",

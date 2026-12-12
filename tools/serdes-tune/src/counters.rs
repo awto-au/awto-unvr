@@ -271,7 +271,10 @@ pub fn report(s: &Sample) -> String {
     }
     for n in s.ec_names() {
         if !EC_NAMES.contains(&n.as_str()) {
-            o.push_str(&format!("  {n:<28} {} (unexpected name)\n", shown(s.get(&n))));
+            o.push_str(&format!(
+                "  {n:<28} {} (unexpected name)\n",
+                shown(s.get(&n))
+            ));
         }
     }
     o.push_str(&format!("  {:<28} {}\n", "(sum)", shown(s.ec_total())));
