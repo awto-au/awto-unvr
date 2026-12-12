@@ -50,6 +50,11 @@ PARAMS = {
     "S7_SHORT_US": 8,
     "S7_LONG_US": 1_000,
     "S7_SETTLE_US": 20,
+    "S8_ITERS_SHORT": 20_000,
+    "S8_ITERS_LONG": 500,
+    "S8_SHORT_US": 8,
+    "S8_LONG_US": 1_000,
+    "SOAK_REPEAT": 1,  # repeats S1,S2,S4,S6,S7,S8
     "UART_N": 200,
     "TIMER_HZ_OVERRIDE": 0,  # 0 = trust CNTFRQ
 }
@@ -198,6 +203,8 @@ def main() -> int:
         if k not in params or not re.fullmatch(r"\d+", v):
             raise SystemExit(f"bad --param {p!r}; known: {', '.join(params)}")
         params[k] = int(v)
+    if params["SOAK_REPEAT"] < 1:
+        raise SystemExit("SOAK_REPEAT must be >= 1")
     if params["S2_WIN_MB"] < 64:
         raise SystemExit("S2_WIN_MB must be >= 64")
 

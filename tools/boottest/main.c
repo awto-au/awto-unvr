@@ -30,8 +30,8 @@ struct mbx {
 	volatile u64 res[16];	/* core n writes: see R_* */
 } __attribute__((aligned(128)));
 enum { R_STATE, R_SEQ, R_MPIDR, R_EL, R_S1, R_S2, R_S3, R_S7, R_TICKS, R_ESR,
-       R_ELR, R_FAR };
-enum { CMD_S6 = 1, CMD_S7 };
+       R_ELR, R_FAR, R_S8, R_S8B };
+enum { CMD_S6 = 1, CMD_S7, CMD_S8 };
 
 struct mbx mbox[4];
 char core_stack[4][0x10000] __attribute__((aligned(16)));
@@ -40,6 +40,8 @@ char exc_stack[0x4000] __attribute__((aligned(16)));
 extern void sec_entry(void), park(void), exc_vectors(void);
 extern u64 smc_call(u64 fn, u64 a1, u64 a2, u64 a3);
 extern u64 wake_test(u64 iters, u64 settle, u64 seed, u64 sev);
+extern u64 wfi_test(u64 iters, u64 settle, u64 seed, u64 ticks, u64 taken);
+volatile u64 irq_count[8] __attribute__((aligned(64)));
 extern void enter_el1(void (*entry)(void), u64 sp);
 extern void s4_fp(u64 iters, u64 out[3]);
 extern void s4_vec(u64 iters, void *buf, u32 out[8]);
@@ -607,6 +609,135 @@ static u64 run_s7(int core, int v)
 	return wake_test(s->iters, us_to_ticks(s->settle_us), 0x1234 + core, s->sev);
 }
 
+/* ---- S8: GICv3 + WFI wake ---- */
+#define GICD 0xf0200000UL
+#define GICR 0xf0280000UL
+#define GICR_STRIDE 0x20000UL
+#define GICR_SGI 0x10000UL
+#define INTID_CNTV 27	/* PPI 11 = virtual timer, per alpine-v2.dtsi timer node */
+/* GIC polls: expected a few us (register write propagation); limit 1 ms, on expiry the step returns its code. */
+#define GIC_TMO_US 1000
+
+static inline u32 r32(u64 a)
+{
+	return *(volatile u32 *)a;
+}
+
+static inline void w32(u64 a, u32 v)
+{
+	*(volatile u32 *)a = v;
+}
+
+static int gic_wait_clear(u64 addr, u32 mask)
+{
+	u64 t0 = cnt();
+
+	while (r32(addr) & mask)
+		if (cnt() - t0 > us_to_ticks(GIC_TMO_US))
+			return 0;
+	return 1;
+}
+
+#define STEP(s)                                                  \
+	do {                                                     \
+		if (verbose)                                     \
+			pr("S8 gic core0: %s\n", s);            \
+	} while (0)
+
+/*
+ * Per-core GICv3 bring-up from EL2: ICC SRE, redistributor wake, PPI 27 enabled group 1, ICC enables.
+ * Returns 0 or a step code (1 SRE, 2 no redistributor, 3 WAKER timeout, 4 RWP timeout). *rd = redistributor base.
+ */
+static u64 gic_cpu_init(int verbose, u64 *rd)
+{
+	u64 mp = RD(mpidr_el1), aff = (mp & 0xffffff) | (((mp >> 32) & 0xff) << 24), r = GICR, sgi;
+	u32 w;
+
+	STEP("ICC_SRE_EL2");
+	WR(S3_4_C12_C9_5, RD(S3_4_C12_C9_5) | 0xd);	/* SRE | DFB | DIB | Enable */
+	ISB();
+	if (!(RD(S3_4_C12_C9_5) & 1))
+		return 1;
+	WR(S3_0_C12_C12_5, RD(S3_0_C12_C12_5) | 1);
+	ISB();
+	STEP("find redistributor");
+	for (int i = 0; i < 16; i++) {
+		u64 typer = (u64)r32(r + 8) | ((u64)r32(r + 12) << 32);
+
+		if (verbose)
+			pr("S8 gic rd@%x typer=%x pidr2=%x\n", r, typer, U(r32(r + 0xffe8)));
+		if ((u32)(typer >> 32) == (u32)aff) {
+			*rd = r;
+			goto found;
+		}
+		if (typer & 0x10)
+			break;
+		r += GICR_STRIDE * ((typer & 2) ? 2 : 1);
+	}
+	return 2;
+found:
+	sgi = r + GICR_SGI;
+	STEP("GICR_WAKER");
+	w = r32(r + 0x14) & ~2U;
+	w32(r + 0x14, w);
+	if (!gic_wait_clear(r + 0x14, 4))
+		return 3;
+	STEP("PPI enable");
+	w32(sgi + 0x80, 0xffffffff);	/* IGROUPR0: group 1 (RAZ/WI if group 0 is secure-owned) */
+	w32(sgi + 0x180, 0xffffffff);	/* ICENABLER0 */
+	w32(sgi + 0x280, 0xffffffff);	/* ICPENDR0 */
+	w32(sgi + 0x418, 0xa0a0a0a0);	/* IPRIORITYR 24..27 */
+	w32(sgi + 0x100, 1U << INTID_CNTV);
+	if (!gic_wait_clear(r + 0x0, 1U << 3))	/* GICR_CTLR.RWP */
+		return 4;
+	STEP("ICC enables");
+	WR(S3_0_C4_C6_0, 0xff);	/* ICC_PMR_EL1 */
+	WR(S3_0_C12_C12_3, 0);	/* ICC_BPR1_EL1 */
+	WR(S3_0_C12_C12_6, 1);	/* ICC_IGRPEN0_EL1 */
+	WR(S3_0_C12_C12_7, 1);	/* ICC_IGRPEN1_EL1 */
+	WR(hcr_el2, RD(hcr_el2) | (1 << 4) | (1 << 3));	/* IMO | FMO: IRQ/FIQ taken at EL2 */
+	WR(cntv_ctl_el0, 0);
+	ISB();
+	return 0;
+}
+
+/* Core0 only: enable ARE_NS + group 1 (as Linux gic_dist_init). Returns 0 or 5 on RWP timeout. */
+static u64 gic_dist_init(void)
+{
+	u32 c = r32(GICD);
+
+	pr("S8 gic dist: ctlr=%x typer=%x pidr2=%x\n", U(c), U(r32(GICD + 4)), U(r32(GICD + 0xffe8)));
+	w32(GICD, c | 0x13);
+	if (!gic_wait_clear(GICD, 1U << 31))
+		return 5;
+	pr("S8 gic dist: ctlr=%x\n", U(r32(GICD)));
+	return 0;
+}
+
+struct s8var {
+	const char *name;
+	u64 target_us, settle_us, iters, taken;
+};
+
+static const struct s8var s8vars[] = {
+	{ "A short masked", S8_SHORT_US, 0, S8_ITERS_SHORT, 0 },
+	{ "B short+settle masked", S8_SHORT_US, S7_SETTLE_US, S8_ITERS_SHORT, 0 },
+	{ "C long masked", S8_LONG_US, 0, S8_ITERS_LONG, 0 },
+	{ "D long+settle masked", S8_LONG_US, S7_SETTLE_US, S8_ITERS_LONG, 0 },
+	{ "E short taken", S8_SHORT_US, 0, S8_ITERS_SHORT, 1 },
+	{ "F short+settle taken", S8_SHORT_US, S7_SETTLE_US, S8_ITERS_SHORT, 1 },
+	{ "G long taken", S8_LONG_US, 0, S8_ITERS_LONG, 1 },
+	{ "H long+settle taken", S8_LONG_US, S7_SETTLE_US, S8_ITERS_LONG, 1 },
+};
+#define NVAR8 (int)(sizeof(s8vars) / sizeof(s8vars[0]))
+
+static u64 run_s8(int core, int v)
+{
+	const struct s8var *s = &s8vars[v];
+
+	return wfi_test(s->iters, us_to_ticks(s->settle_us), 0x4321 + core, us_to_ticks(s->target_us) ?: 1, s->taken);
+}
+
 static void exc_setup(void)
 {
 	WR(vbar_el2, (u64)exc_vectors);
@@ -700,9 +831,15 @@ static void s6_stage(void)
 	/* secondaries start with MMU/caches off and read globals + code from memory */
 	dc_range(1, 0x02100000UL, MB(5));
 	core_up[0] = 1;
+	ncores_up = 0;
 	for (int n = 1; n < 4; n++) {
 		long r;
 
+		if (core_up[n]) {
+			pr("S6 core=%u already up\n", U(n));
+			ncores_up++;
+			continue;
+		}
 		mb_wr(&mbox[n].ctl[2], (u64)core_stack[n] + 0x10000);
 		r = (long)smc_call(PSCI_CPU_ON, n, (u64)sec_entry, (u64)&mbox[n].ctl[0]);
 		pr("S6 cpu_on core=%u ret=%x", U(n), U(r));
@@ -756,7 +893,7 @@ static void s7_stage(void)
 {
 	u64 t0, fails = 0;
 
-	pr("S7 idle-wake start (WFE only; WFI needs GICv3 setup, not done)\n");
+	pr("S7 idle-wake start (WFE only; WFI is S8)\n");
 	t0 = cnt();
 	for (int v = 0; v < NVAR; v++) {
 		const struct s7var *s = &s7vars[v];
@@ -787,6 +924,97 @@ static void s7_stage(void)
 		fails += m[0] + m[1] + m[2] + m[3];
 	}
 	pr("S7 %s", fails ? "FAIL" : "PASS");
+	verdict(fails, t0);
+}
+
+static void s8_stage(void)
+{
+	u64 t0, fails = 0, rd0 = 0, rc, rcs[4] = { 0 };
+
+	pr("S8 wfi-wake start (GICv3 dist %x redist %x, CNTV PPI %u; masked = cpu_do_idle shape, taken = unmask after wake)\n",
+	   U(GICD), U(GICR), U(INTID_CNTV));
+	t0 = cnt();
+	rc = gic_dist_init();
+	if (rc) {
+		pr("S8 FAIL gic dist init step=%u (RWP timeout)", U(rc));
+		verdict(1, t0);
+		return;
+	}
+	rc = gic_cpu_init(1, &rd0);
+	pr("S8 gic core0 rc=%u redist=%x\n", U(rc), rd0);
+	if (rc) {
+		pr("S8 FAIL gic core0 init (1 SRE, 2 no redistributor, 3 WAKER, 4 RWP)");
+		verdict(1, t0);
+		return;
+	}
+	cmd_seq++;
+	for (int n = 1; n < 4; n++)
+		if (core_up[n])
+			post(n, CMD_S8, 0xff);
+	__asm__ volatile("sev");
+	for (int n = 1; n < 4; n++) {
+		if (!core_up[n])
+			continue;
+		if (!wait_done(n, us_to_ticks(50000))) {
+			pr("S8 core=%u gic init no result\n", U(n));
+			core_up[n] = 0;
+			fails++;
+			continue;
+		}
+		rcs[n] = mb_rd(&mbox[n].res[R_S8]);
+		pr("S8 gic core=%u rc=%u redist=%x\n", U(n), rcs[n], mb_rd(&mbox[n].res[R_S8B]));
+		if (rcs[n]) {
+			core_up[n] = 0;
+			fails++;
+		}
+	}
+	/* wake probe: if WFI never wakes the run stops here (watchdog resets ~17 s after the last line) */
+	pr("S8 probe: core0 wfi, 1 timer shot (hang here = WFI not woken by CNTV PPI)\n");
+	{
+		u64 m = wfi_test(1, 0, 1, us_to_ticks(20) ?: 1, 0);
+
+		pr("S8 probe ok mismatches=%u\n", U(m));
+		fails += m;
+	}
+	for (int v = 0; v < NVAR8; v++) {
+		const struct s8var *s = &s8vars[v];
+		u64 m[4] = { 0 }, ic0[4], vt = cnt();
+		/* 3x (period + settle + 50 us wake latency per iteration) + 100 ms */
+		u64 est = s->iters * (s->target_us + s->settle_us + 50);
+
+		pr("S8 var %s timer=%u us settle=%u us iters=%u\n", s->name, U(s->target_us), U(s->settle_us), U(s->iters));
+		for (int n = 0; n < 4; n++)
+			ic0[n] = irq_count[n];
+		cmd_seq++;
+		for (int n = 1; n < 4; n++)
+			if (core_up[n])
+				post(n, CMD_S8, v);
+		__asm__ volatile("sev");
+		m[0] = run_s8(0, v);
+		for (int n = 1; n < 4; n++) {
+			if (!core_up[n])
+				continue;
+			if (!wait_done(n, us_to_ticks(est * 3 + 100000))) {
+				pr("S8 core=%u no result (hung in wfi?)\n", U(n));
+				core_up[n] = 0;
+				fails++;
+				continue;
+			}
+			m[n] = mb_rd(&mbox[n].res[R_S8]);
+		}
+		DSB();
+		pr("S8 var %s mismatches c0=%u c1=%u c2=%u c3=%u irqs=%u,%u,%u,%u other=%u,%u,%u,%u t=%u ms\n", s->name,
+		   m[0], m[1], m[2], m[3], U(irq_count[0] - ic0[0]), U(irq_count[1] - ic0[1]), U(irq_count[2] - ic0[2]),
+		   U(irq_count[3] - ic0[3]), U(irq_count[4]), U(irq_count[5]), U(irq_count[6]), U(irq_count[7]),
+		   U(ms_since(vt)));
+		fails += m[0] + m[1] + m[2] + m[3];
+		if (s->taken && irq_count[0] == ic0[0]) {
+			pr("S8 var %s: core0 took no interrupt\n", s->name);
+			fails++;
+		}
+	}
+	WR(cntv_ctl_el0, 0);
+	pr("S8 %s", fails ? "FAIL" : "PASS");
 	verdict(fails, t0);
 }
 
@@ -868,6 +1096,16 @@ void boottest_main(u64 x0)
 	s4_stage();
 	s6_stage();
 	s7_stage();
+	s8_stage();
+	for (u64 r = 2; r <= SOAK_REPEAT; r++) {
+		pr("SOAK pass %u/%u\n", r, U(SOAK_REPEAT));
+		s1_stage("(soak)", S1_ITERS, exp_s1);
+		s2_stage();
+		s4_stage();
+		s6_stage();
+		s7_stage();
+		s8_stage();
+	}
 	s5_stage();
 	footer();
 }

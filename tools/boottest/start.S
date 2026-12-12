@@ -59,8 +59,10 @@ exc_vectors:
 	vec 2
 	vec 3
 	vec 4
-	vec 5
-	vec 6
+	.balign	0x80
+	b	irq_handler	/* 5: current EL SPx IRQ */
+	.balign	0x80
+	b	irq_handler	/* 6: current EL SPx FIQ (group 0 case) */
 	vec 7
 	vec 8
 	vec 9
@@ -79,6 +81,164 @@ exc_common:
 	mov	sp, x2
 	bl	exc_c
 	b	park
+
+/*
+ * S8 timer IRQ handler (EL2h): disable CNTV, ack + EOI via ICC (group 1, else group 0),
+ * count in irq_count[core] (INTID 27) or irq_count[4+core] (anything else). Uses x0-x2 only.
+ */
+irq_handler:
+	stp	x0, x1, [sp, #-32]!
+	str	x2, [sp, #16]
+	msr	cntv_ctl_el0, xzr
+	isb
+	mrs	x0, S3_0_C12_C12_0	/* ICC_IAR1_EL1 */
+	cmp	x0, #1020
+	b.lo	1f
+	mrs	x0, S3_0_C12_C8_0	/* ICC_IAR0_EL1 */
+	cmp	x0, #1020
+	b.hs	3f
+	msr	S3_0_C12_C8_1, x0	/* ICC_EOIR0_EL1 */
+	b	2f
+1:	msr	S3_0_C12_C12_1, x0	/* ICC_EOIR1_EL1 */
+2:	mrs	x1, mpidr_el1
+	and	x1, x1, #3
+	cmp	x0, #27
+	mov	x2, #4
+	csel	x2, xzr, x2, eq
+	add	x1, x1, x2
+	ldr	x2, =irq_count
+	add	x2, x2, x1, lsl #3
+	ldr	x0, [x2]
+	add	x0, x0, #1
+	str	x0, [x2]
+3:	ldr	x2, [sp, #16]
+	ldp	x0, x1, [sp], #32
+	eret
+
+/*
+ * u64 wfi_test(iters, settle_ticks, seed, timer_ticks, taken)
+ * wake_test shaped, but sleep = arm CNTV (tval) + WFI with DAIF.IF masked (cpu_do_idle).
+ * Checks right after WFI (after the optional cntvct spin); taken != 0 then unmasks, takes
+ * the IRQ in irq_handler, re-masks and checks again. Returns mismatching checks.
+ */
+	.macro	chk
+	mov	x14, #0
+	ror	x13, x11, #3
+	eor	x13, x13, x19
+	orr	x14, x14, x13
+	ror	x13, x11, #7
+	eor	x13, x13, x20
+	orr	x14, x14, x13
+	ror	x13, x11, #11
+	eor	x13, x13, x21
+	orr	x14, x14, x13
+	ror	x13, x11, #17
+	eor	x13, x13, x22
+	orr	x14, x14, x13
+	ror	x13, x11, #19
+	eor	x13, x13, x23
+	orr	x14, x14, x13
+	ror	x13, x11, #23
+	eor	x13, x13, x24
+	orr	x14, x14, x13
+	ror	x13, x11, #29
+	eor	x13, x13, x25
+	orr	x14, x14, x13
+	ror	x13, x11, #31
+	eor	x13, x13, x26
+	orr	x14, x14, x13
+	ror	x13, x11, #37
+	eor	x13, x13, x27
+	orr	x14, x14, x13
+	ror	x13, x11, #41
+	eor	x13, x13, x28
+	orr	x14, x14, x13
+	ror	x13, x11, #43
+	eor	x13, x13, x29
+	orr	x14, x14, x13
+	ror	x13, x11, #47
+	eor	x13, x13, x30
+	orr	x14, x14, x13
+	mov	x13, sp
+	eor	x13, x13, x15
+	orr	x14, x14, x13
+	ldr	x13, [sp, #96]
+	mvn	x16, x11
+	eor	x13, x13, x16
+	orr	x14, x14, x13
+	cmp	x14, #0
+	cinc	x10, x10, ne
+	.endm
+
+	.global wfi_test
+wfi_test:
+	sub	sp, sp, #128
+	stp	x29, x30, [sp, #0]
+	stp	x19, x20, [sp, #16]
+	stp	x21, x22, [sp, #32]
+	stp	x23, x24, [sp, #48]
+	stp	x25, x26, [sp, #64]
+	stp	x27, x28, [sp, #80]
+	mov	x9, x0
+	mov	x10, #0
+	mov	x11, x2
+	mov	x12, x1
+	mov	x8, x3
+	mov	x17, x4
+	movz	x18, #0x7c15
+	movk	x18, #0x7f4a, lsl #16
+	movk	x18, #0x79b9, lsl #32
+	movk	x18, #0x9e37, lsl #48
+	msr	daifset, #3
+1:	cbz	x9, 9f
+	sub	x9, x9, #1
+	add	x11, x11, x18
+	ror	x19, x11, #3
+	ror	x20, x11, #7
+	ror	x21, x11, #11
+	ror	x22, x11, #17
+	ror	x23, x11, #19
+	ror	x24, x11, #23
+	ror	x25, x11, #29
+	ror	x26, x11, #31
+	ror	x27, x11, #37
+	ror	x28, x11, #41
+	ror	x29, x11, #43
+	ror	x30, x11, #47
+	mvn	x13, x11
+	str	x13, [sp, #96]
+	mov	x15, sp
+	msr	cntv_tval_el0, x8
+	mov	x13, #1
+	msr	cntv_ctl_el0, x13
+	dsb	sy
+	wfi
+	cbz	x12, 3f
+	isb
+	mrs	x13, cntvct_el0
+2:	isb
+	mrs	x14, cntvct_el0
+	sub	x14, x14, x13
+	cmp	x14, x12
+	b.lo	2b
+3:	chk
+	cbz	x17, 4f
+	msr	daifclr, #3
+	isb
+	msr	daifset, #3
+	chk
+4:	msr	cntv_ctl_el0, xzr
+	isb
+	b	1b
+9:	ldp	x29, x30, [sp, #0]
+	ldp	x19, x20, [sp, #16]
+	ldp	x21, x22, [sp, #32]
+	ldp	x23, x24, [sp, #48]
+	ldp	x25, x26, [sp, #64]
+	ldp	x27, x28, [sp, #80]
+	add	sp, sp, #128
+	mov	x0, x10
+	ret
 
 /*
  * u64 wake_test(iters, settle_ticks, seed, sev)

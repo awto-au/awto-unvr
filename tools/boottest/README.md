@@ -27,7 +27,13 @@ Entry at EL2, link/load/entry `0x02100000`, one image. Output on the DW UART (po
 - S6 smp: PSCI CPU_ON cores 1-3 (`0xC4000003`, mpidr = index); each core runs S1 + S2 (own 16 MiB slice) + S3 concurrently; secondaries report by mailbox only. Core0 prints PSCI return codes.
 - S7 idle-wake: per core, x19-x30 + SP + stack canary set, `sevl; wfe; wfe`, all checked after wake. Wake source = generic timer event stream (`CNTHCTL_EL2.EVNTEN`).
   - Variants: A short sleep, B short + 20 us spin before the checks, C ~1 ms sleep, D long + settle, E short with each core `sev`-ing its peers.
-  - **WFI is not tested**: needs GICv3 (redistributor/ICC setup); WFE enters the same standby.
+- S8 wfi-wake: GICv3 from EL2 (dist `0xf0200000`, redist `0xf0280000` walked by affinity, from `alpine-v2.dtsi`), wake = CNTV PPI 27 (`CNTV_TVAL`/`CNTV_CTL`). Same register/SP/canary checks as S7.
+  - Setup per core: `ICC_SRE_EL2`, `GICR_WAKER`, PPI 27 group 1 + enable, `ICC_PMR/IGRPEN0/1`, `HCR_EL2.IMO|FMO`; core0 also `GICD_CTLR |= ARE_NS|G1A|G1`. Each step is printed on core0 before it runs; GIC polls time out at 1 ms.
+  - Sleep = arm timer, `dsb`, `wfi` with DAIF.IF masked (`cpu_do_idle` shape). Probe (1 shot, core0) is printed before the all-core runs.
+  - Variants: A/B/C/D = short (`S8_SHORT_US`) / short+20 us spin / long (`S8_LONG_US`) / long+spin, IRQ left masked (WFI wake only). E-H = same with the IRQ unmasked right after the check: taken in `irq_handler` (disables CNTV, ICC ack/EOI, counts `irq_count`), then re-checked.
+  - Prints per variant: mismatches per core, IRQs taken per core, count of non-27 INTIDs. E-H FAIL if core0 took none.
+  - Hang after `S8 probe` = WFI not woken by the PPI (no fallback waker; watchdog resets). Last `S8 gic core0:` line names the stuck step.
+- Soak: `--param SOAK_REPEAT=N` repeats S1, S2, S4, S6, S7, S8 N-1 more times (after the normal run, before S5); `SOAK pass i/N` is printed. Scale `S8_ITERS_*`, `S7_ITERS_*` for time per pass.
 - S5 EL1+MMU (last: one-way): own 4 KiB-page identity tables (WB inner-shareable, device attrs `0xf0000000+`), `HCR_EL2.RW`, `SCTLR_EL1`, `eret`, then S2 + S3 on the window. Order differs from the numbering because it cannot return.
 - Footer: `BOOTTEST DONE fails=<n> mhz=<CPU PLL setup_0 decode> uart_drops=<n>`; then parks in WFE. **Reset the box afterwards.**
 - Any exception prints `EXC vec esr elr far` (core0) or lands in the mailbox (cores 1-3).
@@ -55,7 +61,9 @@ Entry at EL2, link/load/entry `0x02100000`, one image. Output on the DW UART (po
 
 ## Untested on hardware / known risks
 
-- Everything except the S1/S4 kernels (host + qemu-user) is unrun: no `qemu-system-aarch64` here.
+- Everything except the S1/S4 kernels (host + qemu-user) is unrun: no `qemu-system-aarch64` here. S8 (GIC, WFI, IRQ handler) has only been built.
+- S8 assumes the GIC is not left Group-0-only by firmware; handler also drains `ICC_IAR0` for that case. If `ICC_SRE_EL2` will not take SRE, S8 FAILs at step 1.
+- S8 clears `HCR_EL2` bits only via S5 (`HCR_EL2 = RW`), so IMO/FMO stay set for S8 repeats.
 - S7 hangs (last line `S7 var X`) if the event stream does not wake WFE; core0 has no fallback waker.
 - `CPUECTLR.SMPEN` on cores 1-3 is only written when `ACTLR_EL2[1]` allows it.
 - CNTFRQ is taken as-is (`TIMER_HZ_OVERRIDE` param if U-Boot left it at the strap value); ms figures and S0 baud ratio depend on it.
