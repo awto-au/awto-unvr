@@ -1281,6 +1281,15 @@ def cmd_boot_next(extra: list[str]) -> int:
 
 
 @command(
+    "build tools/boottest: bare-metal CPU-clock stress payload (raw bin + uImages), host only (#29, #414)",
+    args="[--param NAME=VALUE ...] [--selftest]",
+    kind="action",
+)
+def cmd_boottest_build(extra: list[str]) -> int:
+    return _run_script("scripts/build-boottest.py", extra)
+
+
+@command(
     "woomera Fedora: persistent btrfs mounts (/srv/mirror, /srv/single), NFS exports, SMB shares "
     "(scripts/fedora-shares.py, docs/fedora-shares.md, #372)",
     args="plan|apply [--i-accept-wipe]|verify",
