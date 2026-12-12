@@ -31,3 +31,4 @@ fuse                  512000  1
 zram                  143360  0
 lz4hc_compress         45056  1 zram
 lz4_compress           69632  1 zram
+netconsole             28672  0
