@@ -501,6 +501,7 @@ _HW_COMMANDS = frozenset(
         "reboot-loop",
         "overhead-bench",
         "bench-all",
+        "al-ssm-bigtest",
     }
 )
 
@@ -1109,6 +1110,16 @@ def cmd_power_cycle(extra: list[str]) -> int:
 )
 def cmd_serdes_tx_sweep(extra: list[str]) -> int:
     return _run_script("scripts/serdes-tx-sweep.py", extra)
+
+
+@command(
+    "#332: single >64 KiB al_ssm crypto requests via modules/al_ssm_bigtest "
+    "(scripts/al-ssm-bigtest.py)",
+    args="[--build] [--ko PATH]",
+    kind="action",
+)
+def cmd_al_ssm_bigtest(extra: list[str]) -> int:
+    return _run_script("scripts/al-ssm-bigtest.py", extra)
 
 
 @command(

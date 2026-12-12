@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Awto / Daniel Tyrrell
+obj-m := al_ssm_bigtest.o
