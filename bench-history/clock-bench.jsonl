@@ -37,3 +37,6 @@
 {"t": "2026-12-08T22:00:20+1100", "label": "stock-sn3", "setting": "'mhz': 2000.0", "int64": 1382.5, "matrixprod": 30.66, "cache-l2": 228957.91, "memrate": 100.67, "cpu4-all": 564.66}
 {"t": "2026-12-08T22:00:37+1100", "label": "stock-sn4", "setting": "'mhz': 2000.0", "int64": 1379.84, "matrixprod": 30.61, "cache-l2": 209233.04, "memrate": 101.76, "cpu4-all": 564.83}
 {"t": "2026-12-08T22:00:53+1100", "label": "stock-mem", "timer": "timer running at 58.33MHz", "read1": 8124, "write1": 8237, "copy1": 7255, "read4": 9940, "write4": 12807, "copy4": 8601}
+{"t": "2026-12-12T18:50:47+1100", "label": "l2-33", "setting": "'mhz': 2000.0", "int64": 1379.48, "matrixprod": 30.61, "cache-l2": 240881.67, "memrate": 101.37, "cpu4-all": 521.47}
+{"t": "2026-12-12T18:51:07+1100", "label": "l2-33", "setting": "'mhz': 2000.0", "int64": 1372.17, "matrixprod": 30.17, "cache-l2": 243017.44, "memrate": 100.95, "cpu4-all": 565.95}
+{"t": "2026-12-12T19:51:34+1100", "label": "l2-33", "setting": "'mhz': 2000.0", "int64": 1379.18, "matrixprod": 30.64, "cache-l2": 194458.31, "memrate": 102.1, "cpu4-all": 563.75, "note": "3,2 one-shot hung in U-Boot; watchdog reset; ran on default 3,3"}
