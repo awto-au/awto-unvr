@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 import argparse
 import re
 import shutil
@@ -95,7 +96,7 @@ def main() -> int:
         sys.exit(f"scp failed: {r.stderr}")
     ssh(["dmesg", "-C"])
     try:
-        ins = ssh(["insmod", f"/tmp/{MOD}.ko"], INSMOD_TIMEOUT_S)
+        ins = ssh(["insmod", f"/tmp/{MOD}.ko", *os.environ.get("BIGTEST_ARGS", "").split()], INSMOD_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         log(f"FAIL: insmod exceeded {INSMOD_TIMEOUT_S} s; box probably hung")
         return 2

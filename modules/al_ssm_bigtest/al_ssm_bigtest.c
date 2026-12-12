@@ -20,6 +20,10 @@
 #define BIGTEST_TIMEOUT_MS 5000
 
 static const unsigned int sizes[] = { 4096, 65536, 65536 + 4096, 131072, 262144 };
+static unsigned int sz_override[8];
+static unsigned int nsz;
+module_param_array(sz_override, uint, &nsz, 0444);
+MODULE_PARM_DESC(sz_override, "request sizes in bytes (ascending), replaces the default list");
 
 struct alg_case {
 	const char *hw;		/* al_ssm cra_driver_name */
@@ -28,8 +32,8 @@ struct alg_case {
 };
 
 static const struct alg_case cases[] = {
-	{ "cbc-aes-al-ssm", "cbc(aes-generic)", 32 },
-	{ "xts-aes-al-ssm", "xts(aes-generic)", 64 },
+	{ "cbc-aes-al-ssm", "cbc-aes-neon", 32 },
+	{ "xts-aes-al-ssm", "xts-aes-ce", 64 },
 };
 
 struct bigreq {
@@ -217,8 +221,8 @@ static int run_case(const struct alg_case *c)
 		goto out;
 	}
 
-	for (si = 0; si < ARRAY_SIZE(sizes); si++) {
-		unsigned int len = sizes[si];
+	for (si = 0; si < (nsz ? nsz : ARRAY_SIZE(sizes)); si++) {
+		unsigned int len = nsz ? sz_override[si] : sizes[si];
 		int layout;
 
 		for (layout = 0; layout < 2; layout++) {
