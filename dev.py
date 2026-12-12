@@ -478,13 +478,15 @@ _TERMINALS = (
 
 
 def _console_window_open() -> bool:
-    """True if the titled terminal window exists (one window only; an orphan attach does not count)."""
+    """True if a console-attach runs on a terminal (tty) - one window only."""
     r = subprocess.run(
-        ["pgrep", "-f", "([p]tyxis|[g]nome-terminal|[k]onsole).*woomera console"],
-        capture_output=True,
-        check=False,
+        ["ps", "-eo", "tty,args"], capture_output=True, text=True, check=False
     )
-    return r.returncode == 0
+    return any(
+        ln.split(None, 1)[0] != "?" and ln.rstrip().endswith("dev.py console-attach")
+        for ln in r.stdout.splitlines()[1:]
+        if ln.strip()
+    )
 
 
 # Commands that touch the box: the console window opens before they run.
@@ -2480,6 +2482,9 @@ def main(argv: list[str] | None = None) -> int:
         and not os.environ.get("NO_CONSOLE_WINDOW")
     ):
         cmd_console_window([])
+        os.environ["NO_CONSOLE_WINDOW"] = (
+            "1"  # nested dev.py calls must not re-check/spawn
+        )
     rc = meta["fn"](extra)
     return 0 if rc == SKIPPED else rc
 
