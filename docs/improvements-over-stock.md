@@ -86,7 +86,7 @@ Full verified list with file:line: issue #381 comment of 2026-11-24.
 | Change | Stock | Evidence |
 |---|---|---|
 | Linux 4.x -> mainline 7.4-rc4 | differs | #4, #6, #13, #41; branch awto-au/linux `unvr/port-7.4-rc4` |
-| CPU 1700 -> 2000 MHz with L2 data RAM latency 3 -> 4 cycles (tag stays 3), set by awto-uboot before caches (`cpu_mhz=2000`, `l2_lat=4,3`; `./dev.py boot-next cpu`) | `differs` (strap 1700 MHz, al_boot L2 3/3) | #29, 2026-12-02: vs stock int64 +17.4 %, L1 FP +15.7 %, L2-bound +18.0 %, DRAM rate +15.0 %, 4-core mixed +19.6 % (bench-history/clock-bench.jsonl). L2 latency need at 2000 and the 2100 failure are unproven: those crashes match the #414 WFI-wake fault; being re-tested with `idle=wfisettle` (#29) |
+| CPU 1700 -> 2000 MHz, L2 latency stays 3,3, set by awto-uboot before caches (`cpu_mhz=2000`; `./dev.py boot-next cpu`); kernel `idle=wfisettle` (20 us settle after WFI) | `differs` (strap 1700 MHz) | #29 (2000 MHz is the final clock; 2100 fails with and without WFI, PLL OD and A57 chicken bits changed nothing), #414 (WFI-wake fault, `idle=wfisettle` mitigation). Speed-up vs stock: bench-history/clock-bench.jsonl |
 | Boot from USB SSD (Micron 480 GB), no fallback disk (SATA SSD wiped 2026-12-02) | `differs` (stock boots NAND/USB stick) | #360 closed 2026-12-02: default boot tested |
 | awto-uboot 2026.x chained from NAND; boot profiles from SSD without a console | differs | #216, docs/boot-select.md |
 | RTC works at 400 kHz I2C (no ABORT wedge) | n/a (4.19 has no abort code) | #86 |
