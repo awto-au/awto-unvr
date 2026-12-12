@@ -1,0 +1,16 @@
+{
+  "timestamp": "2026-12-13T06:08:01+11:00",
+  "commit": "7cdd295",
+  "host": "192.168.25.41",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "ssm unbind under load",
+      "ok": true,
+      "detail": "survived; check dmesg for KASAN/DMA-API (#301)"
+    }
+  ],
+  "metrics": {},
+  "info": {},
+  "all_ok": true
+}
