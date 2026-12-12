@@ -75,6 +75,14 @@ static void buf_free(struct buf *b)
 	memset(b, 0, sizeof(*b));
 }
 
+/* Bytes of entry @i: a page, the remainder for the last paged entry. */
+static unsigned int ent_len(const struct buf *b, unsigned int i, unsigned int len)
+{
+	if (b->contig)
+		return len;
+	return i == b->npages - 1 ? len - i * PAGE_SIZE : PAGE_SIZE;
+}
+
 /* contig: one sg entry of len bytes (exercises the descriptor split);
  * else one sg entry per page. */
 static int buf_alloc(struct buf *b, unsigned int len, bool contig)
@@ -83,7 +91,7 @@ static int buf_alloc(struct buf *b, unsigned int len, bool contig)
 
 	memset(b, 0, sizeof(*b));
 	b->contig = contig;
-	b->npages = contig ? 1 : len / PAGE_SIZE;
+	b->npages = contig ? 1 : DIV_ROUND_UP(len, PAGE_SIZE);
 	b->nents = b->npages;
 	b->order = contig ? get_order(len) : 0;
 	b->pages = kcalloc(b->npages, sizeof(*b->pages), GFP_KERNEL);
@@ -95,9 +103,9 @@ static int buf_alloc(struct buf *b, unsigned int len, bool contig)
 		b->pages[i] = alloc_pages(GFP_KERNEL, b->order);
 		if (!b->pages[i])
 			goto fail;
-		sg_set_page(&b->sg[i], b->pages[i],
-			    contig ? len : PAGE_SIZE, 0);
+		sg_set_page(&b->sg[i], b->pages[i], ent_len(b, i, len), 0);
 	}
+	sg_mark_end(&b->sg[b->nents - 1]);
 	return 0;
 fail:
 	buf_free(b);
@@ -112,7 +120,7 @@ static void buf_fill(struct buf *b, unsigned int len)
 
 	for (i = 0; i < b->npages; i++) {
 		p = page_address(b->pages[i]);
-		n = b->contig ? len : PAGE_SIZE;
+		n = ent_len(b, i, len);
 		for (j = 0; j < n; j++) {
 			x = x * 1664525 + 1013904223;
 			p[j] = x >> 24;
@@ -131,18 +139,18 @@ static bool buf_equal(struct buf *a, struct buf *b, unsigned int len)
 		pa = page_address(a->pages[ai]) + ao;
 		pb = page_address(b->pages[bi]) + bo;
 		chunk = min3(n - off,
-			     (a->contig ? len : PAGE_SIZE) - ao,
-			     (b->contig ? len : PAGE_SIZE) - bo);
+			     ent_len(a, ai, len) - ao,
+			     ent_len(b, bi, len) - bo);
 		if (memcmp(pa, pb, chunk))
 			return false;
 		off += chunk;
 		ao += chunk;
 		bo += chunk;
-		if (ao == (a->contig ? len : PAGE_SIZE)) {
+		if (ao == ent_len(a, ai, len)) {
 			ai++;
 			ao = 0;
 		}
-		if (bo == (b->contig ? len : PAGE_SIZE)) {
+		if (bo == ent_len(b, bi, len)) {
 			bi++;
 			bo = 0;
 		}
