@@ -17,6 +17,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/platform_device.h>
@@ -62,10 +63,14 @@
 #define NB_UNMASK_DEFAULT	(NB_AXIERR | NB_INTERR | NB_ACF_ERR | NB_ECC_UNCORR | \
 				 NB_MCTL_PARITY | NB_ERR_CAUSE_SUM | NB_SB_POS_ERR)
 
-/* error_cause bits (NB_GLOBAL_ERROR_CAUSE_*); vendor unmasks MSIX + LOCAL_GIC (sys_fabric_ints_enable) */
+/*
+ * error_cause bits (NB_GLOBAL_ERROR_CAUSE_*); vendor unmasks MSIX + LOCAL_GIC (sys_fabric_ints_enable).
+ * We also take the SB parity bits: quiet since awto-uboot turns on PCIe AXI parity generation (#416).
+ */
 #define NB_EC_MSIX_ERR		BIT(2)
+#define NB_EC_SB_PERR		(BIT(4) | BIT(5) | BIT(6))
 #define NB_EC_LOCAL_GIC_ECC	BIT(7)
-#define NB_EC_UNMASK_DEFAULT	(NB_EC_MSIX_ERR | NB_EC_LOCAL_GIC_ECC)
+#define NB_EC_UNMASK_DEFAULT	(NB_EC_MSIX_ERR | NB_EC_SB_PERR | NB_EC_LOCAL_GIC_ECC)
 
 /* RMN 10628: V2 log_1 read may not clear the cause; vendor re-reads up to 1000x (al_sys_fabric_sb_pos_info_get_and_clear) */
 #define SB_POS_CLEAR_TRIES	1000
@@ -363,6 +368,42 @@ static const struct file_operations pbs_inject_fops = {
 	.llseek = noop_llseek,
 };
 
+/*
+ * Rate of error_cause bits, independent of the irq mask (#416): EC_WINDOWS x 1 ms, each window
+ * clears error_cause, reads it back at once (does the clear stick?) and again after 1 ms.
+ */
+#define EC_WINDOWS	1000
+
+static int ec_sample_show(struct seq_file *s, void *unused)
+{
+	u32 now[32] = {}, later[32] = {};
+	unsigned long flags;
+	int w, i;
+
+	for (w = 0; w < EC_WINDOWS; w++) {
+		spin_lock_irqsave(&st.lock, flags);
+		if (!st.nb) {
+			spin_unlock_irqrestore(&st.lock, flags);
+			return -ENODEV;
+		}
+		writel(0, st.nb + NB_ERR_CAUSE);
+		count_bits(now, readl(st.nb + NB_ERR_CAUSE));
+		spin_unlock_irqrestore(&st.lock, flags);
+		usleep_range(1000, 1100);
+		spin_lock_irqsave(&st.lock, flags);
+		if (st.nb)
+			count_bits(later, readl(st.nb + NB_ERR_CAUSE));
+		spin_unlock_irqrestore(&st.lock, flags);
+	}
+	seq_printf(s, "error_cause over %d x 1 ms windows: bit name set_right_after_clear set_after_1ms\n",
+		   EC_WINDOWS);
+	for (i = 0; i < 32; i++)
+		if (now[i] || later[i])
+			seq_printf(s, "  bit%d %s %u %u\n", i, nb_err_names[i] ?: "?", now[i], later[i]);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(ec_sample);
+
 enum al_soc_err_unit { UNIT_NB, UNIT_PBS };
 
 static int nb_probe(struct platform_device *pdev, void __iomem *base)
@@ -515,6 +556,7 @@ static int __init al_soc_err_init(void)
 
 	st.dir = debugfs_create_dir("al_soc_err", NULL);
 	debugfs_create_file("status", 0444, st.dir, NULL, &status_fops);
+	debugfs_create_file("ec_sample", 0400, st.dir, NULL, &ec_sample_fops);
 	ret = platform_driver_register(&al_soc_err_driver);
 	if (ret)
 		debugfs_remove_recursive(st.dir);

@@ -93,7 +93,8 @@ Full verified list with file:line: issue #381 comment of 2026-11-24.
 | Reboot via SP805 restart handler | differs | #51 |
 | al_eth_1g TSO capped at 16 KiB (`netif_set_tso_max_size`): bidirectional 1G TCP no longer collapses one leg | not measured | #413, 2026-12-11: `iperf3 --bidir` host->box 207 -> 810-934 Mbit/s, box->host 941 unchanged |
 | SP805 runtime watchdog armed by systemd (`RuntimeWatchdogSec=17s`): a hung kernel resets itself | NM | #60, 2026-12-02: unfed watchdog reset the SoC 18 s after arming, box back on ssh 42 s later; no spurious reset when fed |
-| NB service (SPI 96) + PBS IOFIC (SPI 0) error interrupts logged/counted by `al_soc_err.ko`: CPU AXI/L2, CCI, SB PoS, MC UE/parity, MSI-X, local GIC ECC, PBS parity/APB | `differs` (4.1.37 `alpine_fabric.c` unmasks only MC ECC; err_events service not in the GPL kernel) | #415; not yet run on the box |
+| NB service (SPI 96) + PBS IOFIC (SPI 0) error interrupts logged/counted by `al_soc_err.ko`: CPU AXI/L2, CCI, SB PoS, MC UE/parity, MSI-X, local GIC ECC, PBS parity/APB | `differs` (4.1.37 `alpine_fabric.c` unmasks only MC ECC; err_events service not in the GPL kernel) | #415, verified on the box 2026-12-12 |
+| External PCIe (USB xHCI) AXI master parity generation on (`axi.ctrl.global` bit 18, awto-uboot): NB `SB0_WRDATA_PERR` no longer fires on every USB DMA write; SB parity errors now unmasked in `al_soc_err` | `differs` (stock leaves bit 18 clear: register read 0x0010100c after stock U-Boot) | #416, 2026-12-12: USB read 930/1000 ms windows flagged -> 0 |
 
 ## Pending (agent campaign, results added here when measured)
 - 10G receive costs 2-2.6 of 4 cores at ~1.2 GB/s with ~100k interrupts/s (interrupt moderation off, MTU 1500); with SATA + USB running together 10G receive falls 1218 -> 884 MB/s (2026-11-28 baselines, bench-history/overhead-*.json).

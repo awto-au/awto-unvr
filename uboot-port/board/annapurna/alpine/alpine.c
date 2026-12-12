@@ -145,6 +145,9 @@ struct mm_region *mem_map = alpine_mem_map;
  * confirmed live.
  */
 #define AL_PCIE_EXT0_CFG_TARGET_BUS	(AL_PCIE_EXT0_BASE + 0x30)
+/* axi.ctrl.global (rev3 @ +0x0): PARITY_CALC_EN_MSTR bit 18 | PARITY_CALC_EN_SLV bit 20 (al_hal_pcie_axi_reg.h) */
+#define AL_PCIE_EXT0_AXI_CTRL_GLOBAL	(AL_PCIE_EXT0_BASE + 0x0)
+#define AL_PCIE_AXI_PARITY_CALC_EN	(BIT(18) | BIT(20))
 #define AL_PCIE_CFG_TARGET_BUS_VAL	0x000000ffU	/* mask=0xff, target_bus=0 */
 /*
  * axi.pre_configuration.pcie_core_setup / axi.init_fc.cfg
@@ -413,6 +416,14 @@ static void al_pcie_ext0_port_config_fixup(void)
 	/* RC-mode config_header COMMAND: Mem|MSE|IO (al_hal_pcie.c:2107-2110) */
 	al_pcie_reg_set("cfghdr_cmd(mem|io|bm)", AL_PCIE_EXT0_CONFIG_HEADER_CMD,
 			AL_PCIE_CMD_MEM_IO_BM_MASK, AL_PCIE_CMD_MEM_IO_BM_MASK);
+
+	/*
+	 * al_pcie_port_axi_parity_int_config() (al_hal_pcie.c:4054): parity generation on the AXI
+	 * master/slave ports is set whether or not parity checking is enabled. Without CALC_EN_MSTR
+	 * every inbound DMA write raises NB SB0_WRDATA_PERR (#416).
+	 */
+	al_pcie_reg_set("axi_ctrl_global(par)", AL_PCIE_EXT0_AXI_CTRL_GLOBAL,
+			AL_PCIE_AXI_PARITY_CALC_EN, AL_PCIE_AXI_PARITY_CALC_EN);
 
 	/* enable_axi_slave_err_resp(TRUE) (al_hal_pcie.c:2074-2077) */
 	al_pcie_reg_set("axi_slave_err_resp", AL_PCIE_EXT0_AXI_SLAVE_ERR_RESP,
