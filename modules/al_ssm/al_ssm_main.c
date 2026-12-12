@@ -122,6 +122,39 @@ static int al_ssm_add_range(struct al_buf *bufs, unsigned int *n,
 	return 0;
 }
 
+/* Request-shape caps; defaults are the proven shape (#417). */
+static unsigned int max_req_bytes = AL_SSM_PROVEN_BYTES;
+module_param(max_req_bytes, uint, 0444);
+MODULE_PARM_DESC(max_req_bytes, "Largest request the engine takes; larger goes to software");
+
+static unsigned int max_req_bufs = AL_SSM_PROVEN_BUFS;
+module_param(max_req_bufs, uint, 0444);
+MODULE_PARM_DESC(max_req_bufs, "Most descriptor buffers per direction (<= 27); more goes to software");
+
+static unsigned int al_ssm_buf_cap(void)
+{
+	return min_t(unsigned int, max_req_bufs, AL_SSM_MAX_DATA_BUFS);
+}
+
+/*
+ * Upper bound of the buffers al_ssm_sg_to_bufs() will emit for the first
+ * @nbytes of @sgl: no merging assumed, 32 KiB split per entry. Needs no mapping,
+ * so the fallback sees the scatterlist untouched. -EINVAL if @sgl is short.
+ */
+static int al_ssm_count_bufs(struct scatterlist *sgl, unsigned int nbytes)
+{
+	struct scatterlist *sg;
+	unsigned int n = 0;
+
+	for (sg = sgl; nbytes && sg; sg = sg_next(sg)) {
+		unsigned int len = min(sg->length, nbytes);
+
+		n += DIV_ROUND_UP(len, AL_SSM_MAX_DESC_LEN);
+		nbytes -= len;
+	}
+	return nbytes ? -EINVAL : n;
+}
+
 /* The first @nbytes of a mapped scatterlist as descriptor buffers. */
 static int al_ssm_sg_to_bufs(struct al_buf *bufs, unsigned int *n,
 			     struct scatterlist *sgl, int mapped,
@@ -179,6 +212,20 @@ static int al_ssm_prepare(struct al_ssm_reqctx *rctx, struct al_ssm_ctx *ctx,
 	rctx->nbytes = nbytes;
 	rctx->in_place = req->src == req->dst;
 	rctx->src_mapped = rctx->dst_mapped = rctx->hw_mapped = false;
+
+	/* Budget check before any mapping: -E2BIG leaves the sg lists untouched. */
+	rc = al_ssm_count_bufs(req->src, nbytes);
+	if (rc < 0)
+		return rc;
+	if ((unsigned int)rc > al_ssm_buf_cap())
+		return -E2BIG;
+	if (!rctx->in_place) {
+		rc = al_ssm_count_bufs(req->dst, nbytes);
+		if (rc < 0)
+			return rc;
+		if ((unsigned int)rc > al_ssm_buf_cap())
+			return -E2BIG;
+	}
 
 	/* CBC output IV: the last ciphertext block. A decrypt must take it from
 	 * the input before the engine runs - in place it is overwritten. */
@@ -863,7 +910,7 @@ static int al_ssm_check_len(struct al_ssm_ctx *ctx, unsigned int len)
 		if (!IS_ALIGNED(len, AES_BLOCK_SIZE))
 			return 1;
 	}
-	return len > AL_SSM_MAX_DATA_SIZE;
+	return len > min_t(unsigned int, max_req_bytes, AL_SSM_MAX_DATA_SIZE);
 }
 
 static int al_ssm_enqueue(struct al_ssm_ctx *ctx, struct skcipher_request *req,
@@ -886,9 +933,12 @@ static int al_ssm_enqueue(struct al_ssm_ctx *ctx, struct skcipher_request *req,
 	rctx->finished = false;
 	rctx->notify_owed = false;
 
-	/* Too many segments, or the mapping failed: software, not an error. */
+	/* Over budget, or the mapping failed: software, not an error. A scatterlist
+	 * shorter than cryptlen is the caller's bug: fail, never walk it. */
 	rc = al_ssm_prepare(rctx, ctx, req, dir);
 	if (rc) {
+		if (rc == -EINVAL)
+			return rc;
 		if (rc == -ENOMEM)
 			al_ssm_fault(ctx->dev, AL_SSM_FAULT_DMA_ALLOC);
 		return al_ssm_do_fallback(ctx, req, dir);

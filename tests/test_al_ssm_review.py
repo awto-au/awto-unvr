@@ -120,7 +120,10 @@ def test_promoted_backlog_waiter_gets_its_in_progress_notification():
 
 
 def _drv_const(name: str) -> int:
-    hdr = (REPO / "modules" / "al_ssm" / "al_ssm_drv.h").read_text()
+    hdr = "".join(
+        (REPO / "modules" / "al_ssm" / f).read_text()
+        for f in ("al_ssm_drv.h", "al_hal_ssm.h")
+    )
     expr = re.search(rf"#define {name}\s+(.+)", hdr).group(1)
     expr = re.sub(r"/\*.*?\*/", "", expr).strip().replace("(", "").replace(")", "")
     return eval(expr, {}, {n: _drv_const(n) for n in re.findall(r"AL_SSM_\w+", expr)})  # noqa: S307
@@ -238,7 +241,9 @@ def test_length_rules_per_mode():
     assert re.search(
         r"!IS_ALIGNED\(len, AES_BLOCK_SIZE\)\)\s*return 1", xts
     )  # CTS: software
-    assert "len > AL_SSM_MAX_DATA_SIZE" in xts  # oversize: software, not -EINVAL
+    assert (
+        "len > min_t(unsigned int, max_req_bytes, AL_SSM_MAX_DATA_SIZE)" in xts
+    )  # oversize: software, not -EINVAL
     # lengths are decided before anything is mapped, and zero length is success
     enq = _code(_func_body("al_ssm_enqueue"))
     assert _pos(enq, "if (!req->cryptlen)") < _pos(enq, "al_ssm_check_len")

@@ -36,11 +36,19 @@
 /* One UDMA descriptor length is 16 bits; see al_ssm_add_range() (#332). */
 #define AL_SSM_MAX_DESC_LEN	(32 * 1024)
 /*
- * Data buffers per direction in one transaction. HW takes 31 descriptors:
- * tx = 31 - metadata - SA - IV - sign, rx = 31 - sa/iv/next-iv/sign outputs
- * (vendor al_crypto.h:59-66). We use SA + IV only; 27 is the vendor's bound.
+ * Data buffers per direction in one transaction, from the HAL's 31-descriptor
+ * packet limit (AL_SSM_MAX_SRC/DST_DESCS) minus the 4 non-data descriptors the
+ * vendor reserves: tx metadata+SA+IV+sign, rx sa/iv/next-iv/sign (27).
  */
-#define AL_SSM_MAX_DATA_BUFS	27
+#define AL_SSM_RESERVED_DESCS	4
+#define AL_SSM_MAX_DATA_BUFS	(AL_SSM_MAX_SRC_DESCS - AL_SSM_RESERVED_DESCS)
+/*
+ * Largest request shape proven on the engine (#417): 15 buffers, 60 KiB. A
+ * 16-buffer 64 KiB request stalled; the limit that tripped is unknown, so the
+ * defaults stay at the proven shape (module params raise them for bisecting).
+ */
+#define AL_SSM_PROVEN_BUFS	15
+#define AL_SSM_PROVEN_BYTES	(60 * 1024)
 #define RING_BYTES		(AL_SSM_RING_SIZE * sizeof(union al_udma_desc))
 
 /*
