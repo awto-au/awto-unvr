@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Awto / Daniel Tyrrell
-"""Install the LAN-monitor agents on woomera: snmpd (read-only, source-restricted) + syslog forward (#411).
+"""Install the LAN-monitor agents on woomera: snmpd (house communities, LAN-only) + syslog forward (#411).
 
-- snmpd: v2c, house community (secrets `omada.snmp_community`, the one lizard polls with), accepted only from
-  the monitor box; IF-MIB + system via net-snmp defaults. snmpd.conf is root 600 (holds the community).
+- snmpd: v2c, house read/write communities (secrets `omada.snmp_community` / `omada.snmp_write_community`),
+  accepted only from the house LAN; IF-MIB + system via net-snmp defaults. snmpd.conf is root 600.
 - Verify = lizard's Prometheus reports this box's snmp target `up` (awto-terminal hosts/lizard/monitoring.md).
 - syslog: rsyslog forwards everything to the monitor box over UDP, disk-assisted queue so a dead monitor never blocks.
 - Idempotent: files are rewritten only when different; services restarted only on change.
@@ -32,6 +32,7 @@ sys.path.insert(0, str(HERE))
 import _bootsel as bs  # noqa: E402
 
 import _box  # noqa: E402
+from _net import LAN_SUBNET  # noqa: E402
 from _repo import make_log  # noqa: E402
 
 log = make_log("monitor-agent-install")
@@ -48,8 +49,8 @@ PROM_POLL_S = 5
 HTTP_TIMEOUT_S = 5
 
 
-def community() -> str:
-    return yaml.safe_load(SECRETS.read_text())["omada"]["snmp_community"]
+def community(key: str = "snmp_community") -> str:
+    return yaml.safe_load(SECRETS.read_text())["omada"][key]
 
 
 def monitor_ip() -> str:
@@ -74,7 +75,8 @@ def snmpd_conf(mon: str) -> str:
     return (
         "# managed by scripts/monitor-agent-install.py (#411)\n"
         "agentAddress udp:161\n"
-        f"rocommunity {community()} {mon}\n"
+        f"rocommunity {community()} {LAN_SUBNET}\n"
+        f"rwcommunity {community('snmp_write_community')} {LAN_SUBNET}\n"
         "sysLocation woomera (UNVR)\n"
         "sysServices 72\n"
         "includeAllDisks 10%\n"
