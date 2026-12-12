@@ -107,6 +107,13 @@ static const struct al_cpupll_ent *pll_lookup(const char *s)
 	if (!s || !*s)
 		return NULL;
 	m = dectoul(s, NULL);
+	/* "<MHz>o1": same MHz with OD=1 (VCO = 2x), experiment for #414 */
+	if (strchr(s, 'o') && m >= 1600 && m <= 2400 && !(m % 100)) {
+		static struct al_cpupll_ent alt;
+
+		alt = (struct al_cpupll_ent){ m, m / 50 - 1, 0, 1, (m / 50 - 1) / 2 };
+		return &alt;
+	}
 	for (i = 0; i < ARRAY_SIZE(al_cpupll_v1_100); i++)
 		if (al_cpupll_v1_100[i].mhz == m)
 			return &al_cpupll_v1_100[i];
