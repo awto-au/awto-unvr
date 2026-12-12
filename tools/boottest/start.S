@@ -3,6 +3,16 @@
 	.section .text.start, "ax"
 	.global _start
 _start:
+	/* arm64 Image header so bootm/booti accepts it (image_size patched below) */
+	b	_start_real
+	.word	0
+	.quad	0x02100000		/* text_offset: dram base 0 + 0x2100000 */
+	.quad	__image_end - _start	/* image_size */
+	.quad	0			/* flags: bit3 clear -> relocate to dram base + text_offset */
+	.quad	0, 0, 0
+	.word	0x644d5241		/* "ARM\x64" */
+	.word	0
+_start_real:
 	mov	x19, x0
 	ldr	x1, =__bss_start
 	ldr	x2, =__bss_end

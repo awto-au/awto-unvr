@@ -8,6 +8,7 @@ SECTIONS
 	.text : { *(.text.start) *(.text*) }
 	.rodata : { *(.rodata*) }
 	.data : { *(.data*) }
+	__image_end = .;
 	. = ALIGN(64);
 	__bss_start = .;
 	.bss (NOLOAD) : { *(.bss*) *(COMMON) }

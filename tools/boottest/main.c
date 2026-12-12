@@ -117,11 +117,23 @@ static void putnum(u64 v, unsigned base, int w, int zero)
 		putc(b[--n]);
 }
 
+/* SP805 guard: each pr() reloads 0xffffffff (~17 s at 500 MHz); a hang with no output resets the box. */
+static void wdt_feed(void)
+{
+	volatile u32 *w = (volatile u32 *)0xfd88c000UL;
+
+	w[0xC00 / 4] = 0x1ACCE551;
+	w[0] = 0xffffffffU;
+	w[0x008 / 4] = 3;
+	w[0xC00 / 4] = 0;
+}
+
 /* %s %u %x %c, optional 0 + width; every integer argument is cast to u64 by the caller. */
 static void pr(const char *f, ...)
 {
 	va_list ap;
 
+	wdt_feed();
 	va_start(ap, f);
 	while (*f) {
 		int zero = 0, w = 0;
