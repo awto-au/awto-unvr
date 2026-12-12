@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """Install the LAN-monitor agents on woomera: snmpd (house communities, LAN-only) + syslog forward (#411).
 
-- snmpd: v2c, house read/write communities (secrets `omada.snmp_community` / `omada.snmp_write_community`),
+- snmpd: v2c, house read/write communities (secrets `snmp.read_community` / `snmp.write_community`),
   accepted only from the house LAN; IF-MIB + system via net-snmp defaults. snmpd.conf is root 600.
 - Verify = lizard's Prometheus reports this box's snmp target `up` (awto-terminal hosts/lizard/monitoring.md).
 - syslog: rsyslog forwards everything to the monitor box over UDP, disk-assisted queue so a dead monitor never blocks.
@@ -49,8 +49,8 @@ PROM_POLL_S = 5
 HTTP_TIMEOUT_S = 5
 
 
-def community(key: str = "snmp_community") -> str:
-    return yaml.safe_load(SECRETS.read_text())["omada"][key]
+def community(key: str = "read_community") -> str:
+    return yaml.safe_load(SECRETS.read_text())["snmp"][key]
 
 
 def monitor_ip() -> str:
@@ -76,7 +76,7 @@ def snmpd_conf(mon: str) -> str:
         "# managed by scripts/monitor-agent-install.py (#411)\n"
         "agentAddress udp:161\n"
         f"rocommunity {community()} {LAN_SUBNET}\n"
-        f"rwcommunity {community('snmp_write_community')} {LAN_SUBNET}\n"
+        f"rwcommunity {community('write_community')} {LAN_SUBNET}\n"
         "sysLocation woomera (UNVR)\n"
         "sysServices 72\n"
         "includeAllDisks 10%\n"
