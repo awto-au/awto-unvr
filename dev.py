@@ -478,9 +478,9 @@ _TERMINALS = (
 
 
 def _console_window_open() -> bool:
-    """True if a window already runs `dev.py console-attach` (one window only)."""
+    """True if the titled terminal window exists (one window only; an orphan attach does not count)."""
     r = subprocess.run(
-        ["pgrep", "-f", f"{Path(__file__).resolve()} console-attach"],
+        ["pgrep", "-f", "([p]tyxis|[g]nome-terminal|[k]onsole).*woomera console"],
         capture_output=True,
         check=False,
     )
