@@ -1,6 +1,6 @@
-# Master plan — UNVR as a TrueNAS box
+# Master plan — UNVR as a NAS
 
-End state: **TrueNAS SCALE on the UNVR**, booting through a stable
+End state: **Fedora NAS on the UNVR**, booting through a stable
 stock-U-Boot -> awto-uboot -> awto-uefi chain, on bleeding-edge mainline.
 
 Strategy owner: Dan. This doc is the spine; `porting-roadmap.md` is the
@@ -13,9 +13,8 @@ kernel-port detail under phase 2.
 | 1 | Hardware understood, drivers working | mostly done |
 | 2 | Bleeding-edge mainline Linux + Fedora userland, stable on the box | **current** |
 | 3 | Boot chain stable: stock U-Boot -> awto-uboot -> awto-uefi | partial |
-| 4 | Port the TrueNAS SCALE arm64 tree onto the UNVR | not started |
 
-Phases 2 and 3 are prerequisites, not the goal. The goal is phase 4.
+- TrueNAS port dropped 2026-12-12 (Dan); code in `debris/code/truenas/`, docs in `debris/docs/truenas/`.
 
 ## Phase 2 — mainline + Fedora (current)
 
@@ -40,35 +39,12 @@ stock U-Boot -> NAND 0x1300000 (awto-uboot, raw, `go`) -> awto-uefi -> Linux
   recovery path. `run bootnand` is NOT (#166).
 - Forks: `/mnt/2tb/git/github.com/awto-au/{awto-uboot,awto-uefi}`.
 
-## Phase 4 — TrueNAS SCALE port (the goal)
-
-- Target: **TrueNAS 27** (released; 27.0.0-RC.1 preceded it). Ships **kernel
-  6.18** and **OpenZFS 2.4**, with frequent updates through 27.x.
-- Target tree: `tmp/refs/truenas-linux` (Linux-store worktree, remote
-  `truenas`), branch `truenas/linux-6.18`, full arm64 support present.
-- Pinned (`_truenas.TRUENAS_PIN`). Phase 1 (kernel + DTB + al_* build) done:
-  `./dev.py build-truenas`, [build.md](build.md#truenas-618-338), #338.
-- **Direction DECIDED (Dan, 2026-10-13): carry our drivers BACK to 6.18.**
-  Not TrueNAS's deltas forward. Development stays on bleeding-edge 7.3+; 6.18
-  is a build target, not where we work.
-- **It must be a generated patch series, not a hand-maintained branch.** The
-  7.3 tree keeps moving, so every change has to backport mechanically, with
-  hand-coding the exception. Precedent: `patches/*.patch` with
-  `check_kernel_patches()` in `scripts/_repo.py` already does this for
-  mainline. Tracked as #338.
-- No near-miss mainline tree is kept as a diff baseline: the exact source is a
-  store worktree away, so `linux-v6.18.44` was retired with the rest.
-- Needs ZFS on arm64 with our drivers, and the storage stack #32 is baselining.
-- Hardware prerequisites met: 20.1 TB of disk freed, al_dma XOR/PQ verified
-  at 0 failures in 40k ops (#286), so RAID parity offload is available.
-
 ## Why this governs disk retention
 
 `/mnt/2tb/unvr-port-refs/` is 62 GB. The plan decides what earns its space:
 
 | keep | why |
 |---|---|
-| `truenas-linux` (store worktree) | **phase 4 target.** Not stray material |
 | `UBNT-source-code` 2.6G | GPL drop + working 4.1.37 kernel. Irreplaceable |
 | `linux-v7.3-fresh` (store worktree) | the mainline reference every audit diffs against |
 | `urnvr-kernel-4.19.152` (store worktree) | vendor's later NAND driver (#268 model) |
@@ -90,7 +66,7 @@ dry-run by default.
 Linux store (#350, [kernel-rebase.md](kernel-rebase.md#linux-store-350)):
 
 - Remotes: `torvalds`, `next`, `stable` (point releases such as `v7.1.8`),
-  `truenas`, `qnap`, `urnvr`, `awto` (our fork). Another version is a
+  `qnap`, `urnvr`, `awto` (our fork). Another version is a
   `git worktree add` away; `./dev.py kernel-store checkout`.
 - Why: single-version clones cost a full object store each; the store holds
   every version once.

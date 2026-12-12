@@ -52,9 +52,7 @@ KEEP = {"build-out-fedora"}
 # them absent rather than failing). A Linux-store worktree restores any of them
 # (#350); store worktrees themselves are never moved here (`git worktree remove`).
 #
-# v6.18.44 goes too: TrueNAS 27 ships 6.18 and truenas/linux-6.18 is at .55,
-# so the exact source is a worktree away. Keeping a near-miss mainline tree as a
-# diff baseline is worse than fetching the real thing (#phase-4).
+# v6.18.44 goes too: a Linux-store worktree gives any exact 6.18 source.
 STALE_KERNELS = {
     "linux-6.12",
     "linux-v6.18",

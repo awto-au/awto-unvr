@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """Receive woomera's kernel log over netconsole (UDP) - the console when no serial is attached.
 
-- Box side: `netconsole=6665@<box ip>/eth0,6666@<host ip>/<host mac>` (truenas-install maint profile).
+- Box side: `netconsole=6665@<box ip>/eth0,6666@<host ip>/<host mac>`.
 - Opens UDP 6666 in firewalld (runtime + permanent, same helper as tftp), appends every
   datagram to tmp/logs/netconsole.log with a host timestamp. Runs until killed.
 

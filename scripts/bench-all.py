@@ -190,7 +190,7 @@ def locate_woomera() -> str:
 
 
 def ssh_cmd(host: str, password: str) -> list[str]:
-    if not password:  # --password "": key auth (TrueNAS image has no root password)
+    if not password:  # --password "": key auth
         return _box.ssh_argv(host, "root", batch=True)
     return [*_box.sshpass_argv(password, connect_timeout=8), f"root@{host}"]
 
@@ -3990,7 +3990,7 @@ def main() -> int:
     ap.add_argument(
         "--password",
         default=DEFAULT_ROOT_PASSWORD,
-        help='root password; "" = ssh key auth (TrueNAS)',
+        help='root password; "" = ssh key auth',
     )
     ap.add_argument("--skip-health", action="store_true")
     ap.add_argument("--skip-eth", action="store_true")

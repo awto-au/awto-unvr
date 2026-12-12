@@ -1,7 +1,7 @@
 /*
  * kcompat.h - compatibility header for al_eth driver
  *
- * One source for mainline (7.x) and TrueNAS 6.18 (#338): API differences
+ * One source for mainline (7.x) and 6.18 (OpenWrt, #401): API differences
  * are LINUX_VERSION_CODE-gated below, never forked.
  *
  * Copyright (c) 2016 Amazon.com, Inc.

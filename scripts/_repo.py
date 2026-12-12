@@ -226,13 +226,6 @@ def kernel_build_out(variant: str | None = None) -> Path:
     return Path(os.environ.get("AWTO_KERNEL_OUT", default))
 
 
-def truenas_build_out() -> Path:
-    """build-linux-truenas.py output (#338); AWTO_KERNEL_OUT wins, as for the others."""
-    return Path(
-        os.environ.get("AWTO_KERNEL_OUT", "/mnt/2tb/unvr-port-refs/build-out-truenas")
-    )
-
-
 def ea16_build_out() -> Path:
     """Same single-source-of-truth reasoning as kernel_build_out(), for
     build-linux-ea16.py's own output dir instead of the fedora one."""

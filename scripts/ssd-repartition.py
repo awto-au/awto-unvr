@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Awto / Daniel Tyrrell
-"""Repartition woomera's boot SSD for Fedora + TrueNAS, no serial console needed.
+"""Repartition woomera's boot SSD (shrink root, add a p3 ZFS partition), no serial console needed.
 
 - p2 (ext4 root, PARTUUID kept) shrinks to FS_TARGET (800 GiB) + margin; p3 = rest, ZFS type.
 - ext4 cannot shrink mounted -> one boot of a maint uImage whose embedded initramfs

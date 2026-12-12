@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """Boot-profile selection on woomera (#338): host side of awto-uboot's bootonce/bootdefault.
 
-- Env access = scripts/uboot_env.py piped to the box's python3 (Fedora or TrueNAS).
+- Env access = scripts/uboot_env.py piped to the box's python3.
 - Profiles live on p2 at /boot/awto/<name>/{uEnv.txt,uImage,unvr.dtb,initrd}; U-Boot only reads them.
 - Load map (CONFIG_BOOTCOMMAND): uImage @0x02000000, uEnv.txt + dtb @0x0f000000, initrd @0x20000000.
 """

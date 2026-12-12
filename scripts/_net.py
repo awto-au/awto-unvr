@@ -15,7 +15,7 @@ from pathlib import Path
 # (tests/test_lan_identity_single_source.py enforces it).
 LAN_SUBNET = "192.168.25.0/24"
 # Static 1G (enp0s1) address: woomera-enp0s1's reservation (awto-dan docs/network/ip-registry.toml).
-# Used by the TrueNAS maint initramfs (no DHCP there) and every U-Boot flow.
+# Used by every U-Boot flow.
 MAINT_1G_IPADDR = "192.168.25.40"
 # The address every U-Boot flow gives the box (`setenv ipaddr`): the 1G port's registry
 # address (U-Boot 10G TX is broken, #253). Not a lease; the old .140 was inside the DHCP pool.
@@ -29,9 +29,6 @@ WOOMERA_NIC_IPS = {
     "enP1p1s0u1u3": "192.168.25.43",  # USB NIC 3
 }
 WOOMERA_DATA_IP = WOOMERA_NIC_IPS["enp0s2"]
-# House NAS `truenas` (registry): API host and its 10G port.
-TRUENAS_IP = "192.168.25.64"
-TRUENAS_10G_IP = "192.168.25.71"
 LAN_GATEWAY = "192.168.25.254"  # ER605; also DNS (registry rules)
 
 

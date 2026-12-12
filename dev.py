@@ -132,31 +132,12 @@ STEPS: dict[str, tuple[str, list[str], bool]] = {
         [sys.executable, "scripts/sync_sfp_core.py", "check"],
         True,
     ),
-    # Board-support series from our 7.x tree must still apply to TrueNAS's 6.18 pin;
-    # index-only, no checkout. A full 6.18 build is `build-truenas` (#338).
-    "truenas-series": (
-        "generated board-support series applies to the TrueNAS 6.18 pin (#338)",
-        [sys.executable, "scripts/truenas-series.py", "check"],
-        True,
-    ),
-    # OOT al_* against the last 6.18 kbuild (-Werror), ~20 s; SKIPs before the first build.
-    "truenas-modules": (
-        "al_* OOT modules still build against TrueNAS 6.18 (#338)",
-        [sys.executable, "scripts/build-linux-truenas.py", "--gate"],
-        True,
-    ),
     # The rootfs builder's guard only sees a FRESH installroot. This catches a
     # marker on a rootfs built before that guard existed and still running -
     # which is what #217 turned out to be. Skips when the box is unreachable.
     "box-container": (
         "stale container markers on the live box that fool systemd (#164, #217)",
         [sys.executable, "scripts/check-box-container-markers.py"],
-        True,
-    ),
-    # Closed-lib stand-ins (truenas/stubs/) vs public middleware 27 (#356); SKIPs without the clone.
-    "truenas-stubs": (
-        "truenas/stubs/ stand-ins cover middleware 27's usage of the closed libs (#356)",
-        [sys.executable, "scripts/check-truenas-stubs.py", "--gate"],
         True,
     ),
     # #258. Report-only, like box-container above: --gate prints the table
@@ -178,9 +159,6 @@ GATE = [
     "hal-quirks",
     "dt-drift",
     "sfp-core-drift",
-    "truenas-series",
-    "truenas-modules",
-    "truenas-stubs",
     "box-container",
     "versions",
 ]
@@ -1237,88 +1215,9 @@ def cmd_refs_check(extra: list[str]) -> int:
 
 
 @command(
-    "regenerate our board-support series from the 7.x tree and check/apply it onto "
-    "TrueNAS's pinned 6.18 (#338, scripts/truenas-series.py)",
-    args="[check | apply]",
-    kind="action",
-)
-def cmd_truenas_series(extra: list[str]) -> int:
-    return _run_script("scripts/truenas-series.py", extra)
-
-
-@command(
-    "build TrueNAS's arm64 6.18 kernel + UNVR DTB + al_*, OpenZFS, SCST modules: series "
-    "apply, TrueNAS production config + UNVR fragment (#338, scripts/build-linux-truenas.py)",
-    args="[--modules-only | --zfs-scst]",
-    kind="action",
-)
-def cmd_build_truenas(extra: list[str]) -> int:
-    return _run_script("scripts/build-linux-truenas.py", extra)
-
-
-@command(
-    "self-build arm64 TrueNAS 27.0 userland: joel0 scale-build + our patches in an emulated "
-    "arm64 container, build state outside the repo (#356, scripts/truenas-build.py)",
-    args="container | kernel | inject | checkout | packages [--only a,b] | update | iso | status",
-    kind="action",
-)
-def cmd_truenas_build(extra: list[str]) -> int:
-    return _run_script("scripts/truenas-build.py", extra)
-
-
-@command(
-    "build the al_* OOT modules for the self-built TrueNAS 27 kernel as one .deb, against its "
-    "headers deb (#356, scripts/truenas-oot-deb.py)",
-    kind="action",
-)
-def cmd_truenas_oot_deb(extra: list[str]) -> int:
-    return _run_script("scripts/truenas-oot-deb.py", extra)
-
-
-@command(
-    "stress the OpenZFS arm64 kfpu save/restore on woomera: kernel test module + per-CPU userspace "
-    "register checker (#364, scripts/kfpu-test.py)",
-    args="[--seconds N] [--build-only] [--skip-build] [--encrypted-load POOL]",
-    kind="action",
-)
-def cmd_kfpu_test(extra: list[str]) -> int:
-    return _run_script("scripts/kfpu-test.py", extra)
-
-
-@command(
-    "known-answer + differential test of the ICP AES-GCM/CCM impls (generic vs ARMv8 CE) in the arm64 "
-    "container (#368, scripts/zfs-crypto-kat.py)",
-    args="[--src OPENZFS_TREE] [--skip-build]",
-    kind="action",
-)
-def cmd_zfs_crypto_kat(extra: list[str]) -> int:
-    return _run_script("scripts/zfs-crypto-kat.py", extra)
-
-
-@command(
-    "cross-impl ZFS encryption test on woomera: write with generic ICP, read with ARMv8 CE and back, "
-    "then scrub (#368, scripts/zfs-crypt-xtest.py)",
-    args="[--pool tank]",
-    kind="action",
-)
-def cmd_zfs_crypt_xtest(extra: list[str]) -> int:
-    return _run_script("scripts/zfs-crypt-xtest.py", extra)
-
-
-@command(
-    "check our truenas/stubs/ closed-lib stand-ins against public middleware 27: static usage, "
-    "imports, CE entitlement column, middleware's licence unit tests (#356, scripts/check-truenas-stubs.py)",
-    args="[--refresh] [--static-only]",
-    kind="action",
-)
-def cmd_check_truenas_stubs(extra: list[str]) -> int:
-    return _run_script("scripts/check-truenas-stubs.py", extra)
-
-
-@command(
     "compile repo dts/ against an existing kernel build (no kernel rebuild), "
     "diffed against that build's DTB (scripts/build-dtb.py)",
-    args="--tree fedora|truenas",
+    args="[--tree fedora]",
     kind="action",
 )
 def cmd_build_dtb(extra: list[str]) -> int:
@@ -1350,45 +1249,6 @@ def cmd_dtbs_check(extra: list[str]) -> int:
 )
 def cmd_boot_next(extra: list[str]) -> int:
     return _run_script("scripts/boot-next.py", extra)
-
-
-@command(
-    "install our self-built TrueNAS 27 (.update image) on the SSD's p3 via one maint boot, then boot it with our "
-    "kernel (scripts/truenas-install.py, docs/truenas.md)",
-    args="build|rehearse|stage|run --go|fetch|commit-p3 --go|stage-boot|verify",
-    kind="action",
-)
-def cmd_truenas_install(extra: list[str]) -> int:
-    return _run_script("scripts/truenas-install.py", extra)
-
-
-@command(
-    "idempotent TrueNAS config on woomera: tank import, tank/home, user dan, SMB+NFS, snapshots; "
-    "re-run after a reinstall (scripts/truenas-config.py, #356)",
-    args="plan|apply|verify",
-    kind="action",
-)
-def cmd_truenas_config(extra: list[str]) -> int:
-    return _run_script("scripts/truenas-config.py", extra)
-
-
-@command(
-    "house NAS truenas (_net.TRUENAS_IP): pools/disks/alerts/shares/upgrade via WebSocket API "
-    "(scripts/truenas.py, awto-terminal#69)",
-    args="info|pools|disks|datasets|shares|network|alerts|apps|update-status|upgrade|call METHOD JSON",
-    kind="action",
-)
-def cmd_truenas(extra: list[str]) -> int:
-    return _run_script("scripts/truenas.py", extra)
-
-
-@command(
-    "reset truenas' BCM57810 10G port via PCI re-probe (scripts/truenas-10g-reset.py, awto-terminal#48)",
-    args="--check | --reset [--address]",
-    kind="action",
-)
-def cmd_truenas_10g_reset(extra: list[str]) -> int:
-    return _run_script("scripts/truenas-10g-reset.py", extra)
 
 
 @command(
@@ -2123,7 +1983,7 @@ def cmd_deploy_ssd(extra: list[str]) -> int:
 
 
 @command(
-    "shrink the SSD root to 800 GiB + add the TrueNAS boot partition via a one-shot "
+    "shrink the SSD root to 800 GiB + add a p3 ZFS partition via a one-shot "
     "maint-kernel boot, no console needed (scripts/ssd-repartition.py)",
     args="collect|build [--cpio-only]|rehearse|preflight|run --go|verify --id ID",
     kind="action",

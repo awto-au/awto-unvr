@@ -1,7 +1,7 @@
 # Mainline Linux port — roadmap (UNVR / Alpine V2)
 
 Turn Ubiquiti's frozen 4.19.152 stock kernel into a **mainline** Linux for this
-box (custom NAS: TrueNAS/Fedora/Debian). Strategy owner: Dan. Spine of this doc =
+box (custom NAS: Fedora/Debian). Strategy owner: Dan. Spine of this doc =
 the eight-phase strategy below; every row annotated with the **live hardware
 evidence** captured 2026-08-16.
 

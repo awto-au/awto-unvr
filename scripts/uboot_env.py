@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Awto / Daniel Tyrrell
 """awto-uboot's saved env (NOR mtd "Factory") from Linux - runs ON the box, stdlib only.
 
-- Replaces fw_setenv: works on Fedora and TrueNAS alike (u-boot-tools absent there), and
+- Replaces fw_setenv: works without u-boot-tools on the box, and
   refuses to write over an env whose CRC is bad (a bad CRC = U-Boot uses compiled defaults).
 - Format (CONFIG_ENV_SIZE 0x10000, not redundant): le32 CRC32 of the rest, then
   sorted `k=v\\0` entries, `\\0` terminator, zero fill - what U-Boot's saveenv writes.

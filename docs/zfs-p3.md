@@ -8,7 +8,6 @@
 - missing (3): 3318863734986173148, 3850581713542755871, 14683741380490037633
 - raidz1 needs >=4 of 5 members: **import impossible until 2 more members are online**, regardless of kernel module
 - features_for_read: hole_birth, embedded_data, vdev_zaps_v2 — all supported by OpenZFS 2.4
-- `sde3` (boot SSD, S21BNXAG501763W) is the TrueNAS `boot-pool`, unrelated
 
 ## Userland
 - `scripts/zfs-userland-stage.py` copies zdb/zpool/zfs + lib closure (incl. Debian ld.so) from the extracted TrueNAS rootfs (`tmp/truenas-install/rootfs`, OpenZFS 2.4.0); rsync to woomera `/opt/zfs`
@@ -16,4 +15,4 @@
 
 ## Kernel module
 - OpenZFS 2.4.4 META Linux-Maximum 7.2, master 7.3; woomera kernel is 7.4 (not supported upstream yet, not tried)
-- Not needed until all required members are online; then import via TrueNAS profile (6.18 + matching kmod) or port module to 7.4
+- Not needed until all required members are online; then port the module to 7.4

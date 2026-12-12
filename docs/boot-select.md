@@ -6,12 +6,12 @@ awto-uboot picks a **boot profile** from its saved env; Linux sets it over SSH. 
 
 ```
 ./dev.py boot-next status                 # bootonce / bootdefault, running profile, bootcmd in sync?
-./dev.py boot-next truenas --reboot       # one boot of TrueNAS, then back to the default
-./dev.py boot-next truenas --default      # TrueNAS every boot
+./dev.py boot-next usb --reboot           # one boot of profile usb, then back to the default
+./dev.py boot-next <profile> --default    # that profile every boot
 ./dev.py boot-next fedora [--default]     # clear bootonce (or bootdefault)
 ```
 
-- Works from Fedora and TrueNAS: `scripts/uboot_env.py` is piped to the box's `python3` (no `fw_setenv` needed).
+- `scripts/uboot_env.py` is piped to the box's `python3` (no `fw_setenv` needed).
 - Hung profile -> `./dev.py power-cycle`: `bootonce` was cleared before that boot, so the next one is the default.
 - Running profile: `awto.profile=<name>` on `/proc/cmdline` (absent = Fedora's `/boot/uImage`).
 
@@ -59,7 +59,6 @@ awto-uboot picks a **boot profile** from its saved env; Linux sets it over SSH. 
 ```
 
 - Copies into `/boot/awto/NAME.new`, sha256-verifies, swaps in. `awto.profile=NAME` appended to bootargs.
-- TrueNAS profiles are staged by `./dev.py truenas-install` (docs/truenas.md).
 
 ## CPU clock + L2 RAM latency (#29)
 

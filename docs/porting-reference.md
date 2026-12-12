@@ -48,7 +48,7 @@ From linux-alpine-v2, tested on a real UNVR (kernel 6.12.77, Alpine Linux 3.21 r
 **57 MB/s write is far below the 250–600 MB/s often assumed for a 3–4 disk array.**
 Planning figures derived from raw HDD throughput do not survive contact with this
 box — the A57 cores and the storage path bottleneck long before the 10G link does.
-Benchmark before committing to a TrueNAS layout. ZFS on 4 GB RAM will be tighter
+Benchmark before committing to a storage layout. ZFS on 4 GB RAM will be tighter
 still than the mdraid figure above.
 
 ## Serial console — bring-up starts here
@@ -66,7 +66,7 @@ Checked `hw/arm/` in a mainline QEMU tree (no local copy kept) — there is **no
 machine model**, only generic `virt.c` and `sbsa-ref.c`. Therefore:
 
 - Stock u-boot is Alpine-V2 register-level code. On `-M virt` it faults immediately.
-- **"One u-boot image for UNVR + TrueNAS + Fedora under QEMU" does not work** — that
+- **"One u-boot image for UNVR + Fedora under QEMU" does not work** — that
   u-boot only runs on the real SoC.
 - A `virt` VM with a generic aarch64 kernel boots and gives a serial console, but
   touches no Alpine hardware, so it validates nothing about this port.

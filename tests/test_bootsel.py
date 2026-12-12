@@ -40,7 +40,7 @@ def test_env_bad_crc_detected():
 
 
 def test_env_apply_set_delete_and_reject():
-    env = {"a": "1", "bootonce": "truenas"}
+    env = {"a": "1", "bootonce": "usb"}
     assert ue.apply(env, ["bootonce=", "b=2"]) == {"a": "1", "b": "2"}
     for bad in ("noequals", "=v", "a b=1"):
         with pytest.raises(ValueError):

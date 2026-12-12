@@ -99,7 +99,7 @@ def macs_of(ip: str) -> list[str]:
     """Every neighbour-table MAC for `ip`, lowercase, after one ping to
     populate it. All rows, not the first: a stale row can name a different
     port of the same box and must not hide a good one. No reply -> []: a STALE
-    row outlives the address (TrueNAS took .41 while .127 still mapped to the 10G MAC)."""
+    row outlives the address (another host took .41 while .127 still mapped to the 10G MAC)."""
     if subprocess.run(
         ["ping", "-c", "1", "-W", str(PING_TIMEOUT_S), ip],
         capture_output=True,

@@ -5,10 +5,10 @@
 
 - A kernel rebuild re-stamps the version (build_ident) -> new modules needed; a DT-only
   change does not need that. Same cpp + dtc steps as kbuild's cmd_dtc.
-- --tree fedora: kernel_src() + build-out-fedora-perf/kbuild; truenas: truenas-unvr + truenas_build_out().
+- Tree: kernel_src() + build-out-fedora-perf/kbuild.
 - Prints the decompiled diff against that build's own DTB: review it, nothing else should move.
 
-  ./dev.py build-dtb --tree fedora|truenas    # -> tmp/dtb/unvr-<tree>.dtb
+  ./dev.py build-dtb [--tree fedora]    # -> tmp/dtb/unvr-fedora.dtb
 """
 
 from __future__ import annotations
@@ -22,15 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _kbuild import CROSS, DTS_NAME  # noqa: E402
 
-from _repo import (
-    REFS,
-    REPO,
-    TMP,
-    kernel_build_out,
-    kernel_src,
-    make_log,
-    truenas_build_out,
-)  # noqa: E402
+from _repo import REPO, TMP, kernel_build_out, kernel_src, make_log  # noqa: E402
 
 log = make_log("build-dtb")
 OUT = TMP / "dtb"
@@ -40,13 +32,9 @@ STEP_TIMEOUT_S = 60
 
 def trees(name: str) -> tuple[Path, Path, Path]:
     """(kernel src, dtc binary, that build's DTB)."""
-    if name == "fedora":
-        out = kernel_build_out("perf")
-        dtbs = sorted(out.glob(f"{DTS_NAME}-*.dtb"))
-        return kernel_src(), out / "kbuild/scripts/dtc/dtc", dtbs[-1]
-    out = truenas_build_out()
-    dtbs = sorted(out.glob(f"{DTS_NAME}-*-truenas.dtb"))
-    return (REFS / "truenas-unvr").resolve(), out / "kbuild/scripts/dtc/dtc", dtbs[-1]
+    out = kernel_build_out("perf")
+    dtbs = sorted(out.glob(f"{DTS_NAME}-*.dtb"))
+    return kernel_src(), out / "kbuild/scripts/dtc/dtc", dtbs[-1]
 
 
 def run(cmd: list[str]) -> str:
@@ -79,8 +67,6 @@ def build(tree: str) -> Path:
             inc,
             "-undef",
             "-D__DTS__",
-            # 6.18 pwrctrl strands *-supply PCI children (#338); 7.x Fedora keeps them (#104).
-            *(["-DAWTO_NO_PCI_SUPPLY"] if tree == "truenas" else []),
             "-x",
             "assembler-with-cpp",
             "-o",
@@ -120,7 +106,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--tree", choices=("fedora", "truenas"), required=True)
+    ap.add_argument("--tree", choices=("fedora",), default="fedora")
     a = ap.parse_args()
     try:
         build(a.tree)

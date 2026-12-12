@@ -12,14 +12,13 @@ network check). It reports `ours` / `theirs` per tree and names what is behind.
 |---|---|
 | `tmp/refs/linux-v7.4-rc5` | what we build (`AWTO_KERNEL_SRC`). Store worktree on branch `unvr/port-7.4-rc6` (v7.4-rc6 + our port series; dir name kept), so `.git` is a file. |
 | `tmp/refs/linux-v7.3-fresh` | previous build tree (torvalds/master at 7.4-rc2 + 479, branch `latest`); source of the pushed `unvr/board-support-7.3-v2`. |
-| `tmp/refs/truenas-unvr` | TrueNAS 6.18 build tree, regenerated from `latest` by `./dev.py truenas-series apply` ([build.md](build.md#truenas-618-338)). |
-| `tmp/refs/truenas-linux`, `linux-qnap-tsx32x`, `urnvr-kernel-4.19.152` | comparison kernels, store worktrees detached at a pinned commit (`scripts/kernel-store.py` `TREES`). |
+| `linux-qnap-tsx32x`, `urnvr-kernel-4.19.152` | comparison kernels, store worktrees detached at a pinned commit (`scripts/kernel-store.py` `TREES`). |
 | `linux-6.12`, `linux-v6.18*`, `linux-v7.1.8` | old bases kept for bisect. Pinned - being behind is their job. |
 | `modules/al_*` in this repo | the OOT drivers. Not in the kernel tree. |
 
 ## Linux store (#350)
 
-- Every kernel tree is a `git worktree` of the machine-wide Linux store: one object store, every upstream a remote (`torvalds`, `next`, `stable`, `truenas`, `qnap`, `urnvr`, `awto`).
+- Every kernel tree is a `git worktree` of the machine-wide Linux store: one object store, every upstream a remote (`torvalds`, `next`, `stable`, `qnap`, `urnvr`, `awto`).
 - Never `git clone` a kernel here, never `--depth`. Need another base: add it to `TREES`, `./dev.py kernel-store checkout <tree>`.
 - Never `git gc` / `git repack` in the store or its worktrees: shared, maintained by a machine timer.
 - Reached through gitignored symlinks, so no host path is tracked:
@@ -51,7 +50,7 @@ network check). It reports `ours` / `theirs` per tree and names what is behind.
 3. `./dev.py build-fedora` - the OOT drivers are built against the new headers
    here, and this is where a kernel API change surfaces. `CONFIG_WERROR=y`, so
    a new warning in `modules/al_*` fails the build.
-4. `./dev.py gate` - `truenas-series` confirms the series still applies to TrueNAS 6.18; a conflict means a new `replace` entry in `patches/truenas-6.18/series.json`. `hal-drift` confirms every shared HAL file is the one in
+4. `./dev.py gate` - `hal-drift` confirms every shared HAL file is the one in
    `modules/al_hal/` and every remaining fork is registered (#264), `dt-drift`
    the Linux/U-Boot board facts (#221).
 5. `./dev.py publish-fedora` then `./dev.py deploy-ssd --reboot` - **two

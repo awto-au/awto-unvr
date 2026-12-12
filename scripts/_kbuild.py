@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Awto / Daniel Tyrrell
-"""Kernel-build pieces shared by build-linux-fedora.py (7.x) and build-linux-truenas.py (6.18).
+"""Kernel-build pieces shared by the build-linux-*.py scripts.
 
 Each caller passes its own run(), SRC (kernel tree), KOUT (kbuild O= dir) and OUT.
 """

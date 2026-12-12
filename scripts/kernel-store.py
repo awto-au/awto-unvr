@@ -6,7 +6,7 @@
 - Store: env UNVR_LINUX_STORE, else gitignored symlink tmp/linux-store.
 - Trees: worktrees of the store in the refs dir: env UNVR_REFS, else gitignored symlink tmp/refs.
   The refs dir also holds the non-kernel reference sources (docs/reference-sources.md).
-- Upstreams are store remotes (truenas, qnap, urnvr, torvalds, ...). Never clone a kernel, never
+- Upstreams are store remotes (qnap, urnvr, torvalds, ...). Never clone a kernel, never
   --depth, never `git gc`/`repack` in the store: it is shared and a machine timer maintains it.
 - ./dev.py kernel-store [show | checkout [TREE ...] | setup --store PATH --refs DIR]
 - Log: tmp/logs/kernel-store.log
@@ -19,8 +19,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _truenas import TRUENAS_PIN
-
 from _repo import LINUX_STORE, REFS, TMP, make_log, rel
 
 log = make_log("kernel-store")
@@ -32,11 +30,6 @@ TREES = {
         "latest",
         "torvalds",
         "build tree (AWTO_KERNEL_SRC); branch = our port series",
-    ),
-    "truenas-linux": (
-        TRUENAS_PIN,  # one pin for this tree and the series build (#338)
-        "truenas",
-        "TrueNAS truenas/linux-6.18 @ 6.18.60, pristine; build tree is truenas-unvr (#338)",
     ),
     "linux-v6.18.66-openwrt": (
         "2c7bb1d0212c23234a9f85123eb7a36eecc76776",  # v6.18.66

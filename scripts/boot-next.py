@@ -4,8 +4,8 @@
 """Pick what awto-uboot boots next, from whichever OS is running (#338, docs/boot-select.md).
 
   ./dev.py boot-next status                 # bootonce/bootdefault, bootcmd in sync?
-  ./dev.py boot-next truenas [--reboot]     # ONE boot of /boot/awto/truenas, then back to default
-  ./dev.py boot-next truenas --default      # every boot (until `fedora --default`)
+  ./dev.py boot-next <profile> [--reboot]   # ONE boot of /boot/awto/<profile>, then back to default
+  ./dev.py boot-next <profile> --default    # every boot (until `fedora --default`)
   ./dev.py boot-next usb [--reboot]         # ONE boot from /boot/awto/usb on the USB SSD p2 (#360)
   ./dev.py boot-next fedora [--default]     # clear bootonce (or bootdefault)
   ./dev.py boot-next sync-bootcmd           # saved bootcmd := defconfig CONFIG_BOOTCOMMAND
