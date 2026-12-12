@@ -5,7 +5,7 @@ Stock = vendor kernel 4.1.37 (UNVR 1.3.35) / 4.19.152 (5.1.25) with U-Boot 2015.
 ## Headline: speeds
 | Path | Stock | Ours | Source |
 |---|---|---|---|
-| 10G Ethernet (iperf3, TCP) | **TBA** (measuring; vendor ships the same optic equalisation value that gave us 34-594 Mbit/s) | **9.3-9.4 Gbit/s**, 0 retransmits | #121, bench-20261117 |
+| 10G Ethernet (iperf3, TCP) | **TBA** (measuring; vendor ships the same optic equalisation value that gave us 34-594 Mbit/s) | **9.4 Gbit/s** both ways, 0-2 retransmits (1 and 4 streams, via sw2, 2026-12-13) | #121, bench-20261213-012638 |
 | 1G Ethernet | **TBA** (measuring) | **941 Mbit/s** | #354 baseline 2026-11-13 |
 | SATA SSD sequential read | **492 MB/s** (stock 4.19.152, fio 1M direct, 15 s, 100% of one core; 2026-11-28, #381) | **~500-550 MB/s** | bench-history/overhead-20261128-* |
 | USB 3 SSDs (3 behind one hub) | **393 MB/s** for ONE M.2 SSD on stock 4.19.152 (usb-storage, no UAS; combined run not completed; 2026-11-28, #381) | **413 MB/s total** (stock cmdline has the same `pci=pcie_bus_perf`; our Fedora args had dropped it, 373 without) | #384, 2026-11-28 |
@@ -40,7 +40,7 @@ Every deliberate difference from stock, one row each: what, why, evidence, effec
 ## Network (10G SFP+ and 1G)
 | Change | Stock | Evidence / effect |
 |---|---|---|
-| Optic TX equalisation `c_plus_1` 0x2 -> 0x5 (and U-Boot copy) | `same` (0x2 in `optic_tx_params`, vendor `al_init_eth_lm.c:849-855`, table never calibrated for optics) | #121: 34-594 Mbit/s with thousands of retransmits -> 9.42 Gbit/s, 0 retransmits. QNAP moved the same parameter on the same SoC 0x2 -> 0x4. Stock throughput NM |
+| Optic TX equalisation `c_plus_1` 0x2 -> 0x5 (and U-Boot copy) | `same` (0x2 in `optic_tx_params`, vendor `al_init_eth_lm.c:849-855`, table never calibrated for optics) | #121: 34-594 Mbit/s with thousands of retransmits -> 9.42 Gbit/s, 0 retransmits. QNAP moved the same parameter on the same SoC 0x2 -> 0x4. Stock throughput NM; #354 2026-12-13 (FS SFP-10GSR-85, sw2): `c_plus_1`=6 box->host 1.9-3.2 Gbit/s with 7-15k retransmits (3 runs), `c_plus_1`=5 9.42-9.43 Gbit/s, 0-2 retransmits (4 runs); host->box 9.43 at both |
 | Optic TX taps read from DT `serdes-tx-params` (compiled table as fallback), effective values logged and in debugfs | `differs` (vendor: compile-time statics, params via MAC scratch register) | #207; docs/dt-serdes-tx-params.md. Seeded equal to the old table (no-op) |
 | Alpine SerDes is a drivers/phy-style provider (`al_serdes_phy.ko`); al_eth takes the lane via DT `phys` and switches mode with `phy_set_mode_ext` | `differs` (vendor: in-module HAL calls, group objs built at al_eth init) | #409; docs/dt-serdes-phy.md |
 | TX queue selection `netdev_pick_tx()` (stable per flow, XPS-aware) | `differs` (vendor `qid = smp_processor_id()`, `al_eth.c:5644`) | docs/network-throughput-testing.md |
