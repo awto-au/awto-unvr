@@ -181,6 +181,12 @@ irq_handler:
 	cinc	x10, x10, ne
 	.endm
 
+/* leaf like cpu_do_idle: dsb sy; wfi; ret (x30 from the caller's bl) */
+idle_ret:
+	dsb	sy
+	wfi
+	ret
+
 	.global wfi_test
 wfi_test:
 	sub	sp, sp, #128
@@ -223,8 +229,13 @@ wfi_test:
 	mov	x13, #1
 	msr	cntv_ctl_el0, x13
 	dsb	sy
+	cmp	x17, #2
+	b.eq	5f
 	wfi
-	cbz	x12, 3f
+	b	6f
+5:	bl	idle_ret
+	ror	x30, x11, #47		/* bl clobbered x30; the ret after wfi is what is under test */
+6:	cbz	x12, 3f
 	isb
 	mrs	x13, cntvct_el0
 2:	isb
@@ -233,7 +244,8 @@ wfi_test:
 	cmp	x14, x12
 	b.lo	2b
 3:	chk
-	cbz	x17, 4f
+	cmp	x17, #1
+	b.ne	4f
 	msr	daifclr, #3
 	isb
 	msr	daifset, #3

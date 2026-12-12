@@ -465,6 +465,8 @@ static void s0_stage(void)
 	u64 actlr = RD(actlr_el2);
 
 	pr("S0 uart start\n");
+	pr("S0 chicken: CPUACTLR=%x CPUECTLR=%x L2ACTLR=%x L2ECTLR=%x L2CTLR=%x\n", RD(S3_1_C15_C2_0), RD(S3_1_C15_C2_1),
+	   RD(S3_1_C15_C0_0), RD(S3_1_C11_C0_3), RD(S3_1_C11_C0_2));
 	pr("S0 info EL=%u midr=%x mpidr=%x sctlr_el2=%x actlr_el2=%x", U(curel()), RD(midr_el1), RD(mpidr_el1),
 	   RD(sctlr_el2), actlr);
 	if (actlr & 2)
@@ -683,7 +685,9 @@ found:
 	if (!gic_wait_clear(r + 0x14, 4))
 		return 3;
 	STEP("PPI enable");
+	pr("S8 igroupr0 before=%x igrpmodr0=%x\n", U(r32(sgi + 0x80)), U(r32(sgi + 0xd00)));
 	w32(sgi + 0x80, 0xffffffff);	/* IGROUPR0: group 1 (RAZ/WI if group 0 is secure-owned) */
+	pr("S8 igroupr0 after=%x\n", U(r32(sgi + 0x80)));
 	w32(sgi + 0x180, 0xffffffff);	/* ICENABLER0 */
 	w32(sgi + 0x280, 0xffffffff);	/* ICPENDR0 */
 	w32(sgi + 0x418, 0xa0a0a0a0);	/* IPRIORITYR 24..27 */
@@ -729,13 +733,16 @@ static const struct s8var s8vars[] = {
 	{ "B short+settle masked", S8_SHORT_US, S7_SETTLE_US, S8_ITERS_SHORT, 0 },
 	{ "C long masked", S8_LONG_US, 0, S8_ITERS_LONG, 0 },
 	{ "D long+settle masked", S8_LONG_US, S7_SETTLE_US, S8_ITERS_LONG, 0 },
+	{ "I short bl/wfi/ret", S8_SHORT_US, 0, S8_ITERS_SHORT, 2 },
+	{ "J short+settle bl/wfi/ret", S8_SHORT_US, S7_SETTLE_US, S8_ITERS_SHORT, 2 },
+	{ "K long bl/wfi/ret", S8_LONG_US, 0, S8_ITERS_LONG, 2 },
 	{ "E short taken", S8_SHORT_US, 0, S8_ITERS_SHORT, 1 },
 	{ "F short+settle taken", S8_SHORT_US, S7_SETTLE_US, S8_ITERS_SHORT, 1 },
 	{ "G long taken", S8_LONG_US, 0, S8_ITERS_LONG, 1 },
 	{ "H long+settle taken", S8_LONG_US, S7_SETTLE_US, S8_ITERS_LONG, 1 },
 };
 /* E-H (IRQ taken) disabled: IGROUPR0 is RAZ/WI from NS, PPI 27 stays group 0, taking it hangs */
-#define NVAR8 4
+#define NVAR8 7
 
 static u64 run_s8(int core, int v)
 {
@@ -1038,7 +1045,7 @@ static void s8_stage(void)
 		   U(irq_count[3] - ic0[3]), U(irq_count[4]), U(irq_count[5]), U(irq_count[6]), U(irq_count[7]),
 		   U(ms_since(vt)));
 		fails += m[0] + m[1] + m[2] + m[3];
-		if (s->taken && irq_count[0] == ic0[0]) {
+		if (s->taken == 1 && irq_count[0] == ic0[0]) {
 			pr("S8 var %s: core0 took no interrupt\n", s->name);
 			fails++;
 		}
