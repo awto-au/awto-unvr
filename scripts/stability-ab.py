@@ -133,7 +133,7 @@ def run_config(cfg: str, cycles: int, load_min: int, allow: list[str]) -> dict:
         }
         log(f"result {res}")
         return res
-    back = dev("reboot-loop", "-n", str(cycles), cap=cycles * 200) == 0
+    back = cycles == 0 or dev("reboot-loop", "-n", str(cycles), cap=cycles * 200) == 0
     return load_phase(cfg, t0, console_pos(), load_min, allow, back)
 
 
