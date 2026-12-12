@@ -39,7 +39,7 @@ BOOTM_LEN = 0x4000000  # CONFIG_SYS_BOOTM_LEN: max decompressed kernel
 DTB_MAX = 0x100000
 UENV_MAX = 0x1000
 
-# One ssh exec: ~1 s on the LAN (ssd-repartition.py). Env write = 64 KiB NOR erase +
+# One ssh exec: ~1 s on the LAN. Env write = 64 KiB NOR erase +
 # program + read-back, < 2 s. 30 s backstop; expiry -> TimeoutExpired up to the CLI.
 SSH_TIMEOUT_S = 30
 # scp of a <= 256 MiB profile file over 1G: ~3 s at line rate. 60 s backstop.

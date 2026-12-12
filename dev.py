@@ -1514,26 +1514,6 @@ def cmd_boot_id(extra: list[str]) -> int:
 
 
 @command(
-    "install/shred the tank/home ZFS key (from secrets.yaml) at /root/home.key on woomera "
-    "(scripts/home-key-put.py, #370)",
-    args="put|shred",
-    kind="action",
-)
-def cmd_home_key_put(extra: list[str]) -> int:
-    return _run_script("scripts/home-key-put.py", extra)
-
-
-@command(
-    "manifest (sha256/owner/mode/ACL/xattr) of a dataset tree on woomera, dump + diff "
-    "(scripts/home-manifest.py, #370 encryption migration)",
-    args="dump LABEL [--root PATH] | diff A B",
-    kind="action",
-)
-def cmd_home_manifest(extra: list[str]) -> int:
-    return _run_script("scripts/home-manifest.py", extra)
-
-
-@command(
     "receive the box's kernel log over netconsole UDP into tmp/logs/netconsole.log - "
     "the console when no serial is attached (scripts/netconsole-listen.py)",
     args="[--port 6666]",
@@ -2018,16 +1998,6 @@ def cmd_publish_fedora(extra: list[str]) -> int:
 )
 def cmd_deploy_ssd(extra: list[str]) -> int:
     return _run_script("scripts/deploy-ssd.py", _kernel_variant(extra))
-
-
-@command(
-    "shrink the SSD root to 800 GiB + add a p3 ZFS partition via a one-shot "
-    "maint-kernel boot, no console needed (scripts/ssd-repartition.py)",
-    args="collect|build [--cpio-only]|rehearse|preflight|run --go|verify --id ID",
-    kind="action",
-)
-def cmd_ssd_repartition(extra: list[str]) -> int:
-    return _run_script("scripts/ssd-repartition.py", extra)
 
 
 @command(

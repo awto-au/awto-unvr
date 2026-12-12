@@ -19,7 +19,7 @@ Variants (env; same env on publish-fedora/deploy-ssd picks the matching out dir)
 - AWTO_PERF_BUILD=1: #214 debug set off, for throughput (#353),
   build-out-fedora-perf/, -perf
 - AWTO_MAINT_BUILD=1 + AWTO_INITRAMFS_SOURCE=<cpio>: perf + SP805/ramoops built in +
-  that cpio embedded, Image only, build-out-fedora-maint/, -maint (ssd-repartition.py)
+  that cpio embedded, Image only, build-out-fedora-maint/, -maint
 """
 
 import os

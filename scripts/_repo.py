@@ -198,7 +198,7 @@ _VARIANT_ENV = {
 def kernel_variant() -> str:
     """Fedora kernel variant from env: "" (debug default), "kasan"
     (AWTO_KASAN_BUILD), "perf" (AWTO_PERF_BUILD, non-debug, #353) or "maint"
-    (AWTO_MAINT_BUILD: perf + embedded one-shot initramfs, ssd-repartition.py)."""
+    (AWTO_MAINT_BUILD: perf + embedded one-shot initramfs)."""
     hits = [v for k, v in _VARIANT_ENV.items() if os.environ.get(k)]
     if len(hits) > 1:
         sys.exit(
