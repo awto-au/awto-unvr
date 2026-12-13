@@ -456,6 +456,20 @@ static void al_pcie_ext0_port_config_fixup(void)
 	printf("al-pcie-ext0: port_config fixup applied (snoop, cmd-reg, axi_slave_err_resp, pm-state)\n");
 }
 
+static bool al_usb_ctrl_dead;
+
+/* #419: seen when a self-powered USB disk is attached to the root port at power-on. */
+static void al_usb_ctrl_dead_alert(void)
+{
+	printf("\n"
+	       "************************************************************\n"
+	       "*** USB CONTROLLER (ASM1042A) DID NOT START - NO PCIe LINK ***\n"
+	       "*** Looks back-powered by a USB device on the root port.   ***\n"
+	       "*** FIX: power off, UNPLUG the USB disk, power on, replug   ***\n"
+	       "***      the disk (or put it behind the hub).  Issue #419   ***\n"
+	       "************************************************************\n\n");
+}
+
 static int al_pcie_ext0_bringup(void)
 {
 	u32 rev;
@@ -592,6 +606,11 @@ static int al_pcie_ext0_bringup(void)
 	printf("al-pcie-ext0: bring-up applied (RC mode, x1 lane, 1 PF, link start)\n");
 	al_pcie_ext0_link_retrain_wait(was_in_reset ? AL_PCIE_LINK_WAIT_RESET_US :
 				       AL_PCIE_LINK_WAIT_TOTAL_US);
+	/* Still in Detect = ASM1042A never presented its receiver (#419). */
+	if (al_pcie_ext0_ltssm_state() <= 1) {
+		al_usb_ctrl_dead = true;
+		al_usb_ctrl_dead_alert();
+	}
 	return 0;
 }
 
@@ -1300,6 +1319,8 @@ int board_late_init(void)
 	 * `rtcinit` command, and only once the SDA-hold is genuinely fixed (#78/#86).
 	 */
 	sp805_stop();	/* survived the clock change; prompt use must not reset */
+	if (al_usb_ctrl_dead)
+		al_usb_ctrl_dead_alert();
 	return 0;
 }
 
