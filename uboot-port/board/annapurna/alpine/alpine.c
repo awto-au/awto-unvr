@@ -319,9 +319,19 @@ static void al_pcie_reg_set(const char *what, unsigned long reg, u32 mask, u32 v
 	       what, reg, before, v, mask);
 }
 
+/* PCIE_EXIST=0: core held in reset, every 0xfd802000+ access SErrors (#419). */
+static bool al_pcie_ext0_core_in_reset(void)
+{
+	return !(readl((void __iomem *)AL_PBS_PCIE_CONF_1) & AL_PCIE_CONF1_EXIST);
+}
+
 static u32 al_pcie_ext0_ltssm_state(void)
 {
-	u32 v = readl((void __iomem *)AL_PCIE_EXT0_DEBUG_INFO_0);
+	u32 v;
+
+	if (al_pcie_ext0_core_in_reset())
+		return 0;
+	v = readl((void __iomem *)AL_PCIE_EXT0_DEBUG_INFO_0);
 
 	return (v & AL_PCIE_LTSSM_STATE_MASK) >> AL_PCIE_LTSSM_STATE_SHIFT;
 }
@@ -634,6 +644,10 @@ static void al_diag_dump(void)
 	       readl((void __iomem *)AL_PBS_PCIE_CONF_1));
 	printf("CFG_TARGET_BUS  @ 0x%08lx = 0x%08x\n", AL_PCIE_EXT0_CFG_TARGET_BUS,
 	       readl((void __iomem *)AL_PCIE_EXT0_CFG_TARGET_BUS));
+	if (al_pcie_ext0_core_in_reset()) {
+		printf("PCIe ext0 core in reset (PCIE_EXIST=0), core regs skipped (#419)\n");
+		goto ccu_gpio;
+	}
 	printf("PORT_INIT       @ 0x%08lx = 0x%08x\n", AL_PCIE_EXT0_PORT_INIT,
 	       readl((void __iomem *)AL_PCIE_EXT0_PORT_INIT));
 	printf("DEBUG_INFO_0    @ 0x%08lx = 0x%08x (LTSSM 0x%x)\n",
@@ -653,6 +667,7 @@ static void al_diag_dump(void)
 	       readl((void __iomem *)AL_PCIE_EXT0_VC0_NON_POSTED_Q));
 	printf("AXI_SLAVE_ERR   @ 0x%08lx = 0x%08x\n", AL_PCIE_EXT0_AXI_SLAVE_ERR_RESP,
 	       readl((void __iomem *)AL_PCIE_EXT0_AXI_SLAVE_ERR_RESP));
+ccu_gpio:
 	/*
 	 * #140: CCU cluster-snoop state as genuinely inherited (this dump runs
 	 * before al_ccu_early_coherency_enable(), see board_init()) - the live
