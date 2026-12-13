@@ -273,6 +273,8 @@ struct mm_region *mem_map = alpine_mem_map;
  * expiry, never silent.
  */
 #define AL_PCIE_LINK_WAIT_TOTAL_US		200000
+/* #419: stock left the core in reset (its 100 ms link wait expired); give the ASM1042A longer. Unmeasured - 3 s is a probe, log shows the real time. */
+#define AL_PCIE_LINK_WAIT_RESET_US		3000000
 
 /*
  * REV3 RC ib_hcrd_os_ob_reads_defaults (al_hal_pcie.c:196-201) - REV3 EP and
@@ -342,12 +344,12 @@ static u32 al_pcie_ext0_ltssm_state(void)
  * #140: observed live stuck stable at POLL_ACTIVE with no retrain attempted;
  * this is the missing piece, not another core/DWC register.
  */
-static void al_pcie_ext0_link_retrain_wait(void)
+static void al_pcie_ext0_link_retrain_wait(unsigned int total_us)
 {
 	unsigned int elapsed_us = 0, state_us = 0, retrains = 0;
 	u32 state, last_state = 0xFFFFFFFFU;
 
-	while (elapsed_us < AL_PCIE_LINK_WAIT_TOTAL_US) {
+	while (elapsed_us < total_us) {
 		state = al_pcie_ext0_ltssm_state();
 
 		if (state >= AL_PCIE_LTSSM_STATE_L0) {
@@ -391,7 +393,7 @@ static void al_pcie_ext0_link_retrain_wait(void)
 	}
 
 	printf("al-pcie-ext0: link NOT up after %u ms, LTSSM state 0x%x (%u retrain%s)\n",
-	       AL_PCIE_LINK_WAIT_TOTAL_US / 1000, last_state, retrains,
+	       total_us / 1000, last_state, retrains,
 	       retrains == 1 ? "" : "s");
 }
 
@@ -453,8 +455,9 @@ static void al_pcie_ext0_port_config_fixup(void)
 static int al_pcie_ext0_bringup(void)
 {
 	u32 rev;
+	bool was_in_reset = al_pcie_ext0_core_in_reset();
 
-	printf("al-pcie-ext0: bring-up starting\n");
+	printf("al-pcie-ext0: bring-up starting%s\n", was_in_reset ? " (core was in reset)" : "");
 
 	rev = readl((void __iomem *)AL_PCIE_EXT0_DEV_REV_ID);
 	if (rev != AL_PCIE_EXT0_REV_ID_3_VAL) {
@@ -583,7 +586,8 @@ static int al_pcie_ext0_bringup(void)
 			AL_PCIE_PORT_INIT_LTSSM_EN);
 
 	printf("al-pcie-ext0: bring-up applied (RC mode, x1 lane, 1 PF, link start)\n");
-	al_pcie_ext0_link_retrain_wait();
+	al_pcie_ext0_link_retrain_wait(was_in_reset ? AL_PCIE_LINK_WAIT_RESET_US :
+				       AL_PCIE_LINK_WAIT_TOTAL_US);
 	return 0;
 }
 
