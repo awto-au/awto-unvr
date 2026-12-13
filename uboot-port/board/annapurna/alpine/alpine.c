@@ -872,7 +872,9 @@ ccu_gpio:
 		printf("GPIO bank %d @ 0x%08lx = 0x%02x\n", i, al_gpio_bank_base[i],
 		       readl((void __iomem *)(al_gpio_bank_base[i] + AL_PL061_GPIODATA_ALL)) & 0xff);
 
-	al_d2_dump(0, NULL, NULL);
+	/* D2 snapshot only when stock left the port dead (#419); `aldiag2` on demand. */
+	if (al_pcie_ext0_core_in_reset())
+		al_d2_dump(0, NULL, NULL);
 	printf("=== al-diag done ===\n\n");
 }
 
