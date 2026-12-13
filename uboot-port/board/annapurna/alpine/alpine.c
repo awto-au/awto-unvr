@@ -18,6 +18,8 @@
 #include <i2c.h>
 #include <init.h>
 #include <pci.h>
+#include <efi_loader.h>
+#include <asm/ptrace.h>
 #include <stdio.h>
 #include <vsprintf.h>
 #include <asm/armv8/mmu.h>
@@ -661,7 +663,7 @@ static const struct al_d2blk al_d2blks[] = {
 	{ "pbs_mux2",   PBSU + 0x220, PBSU + 0x248, D2_BOOT },	/* mux_sel_4..7, serdes_mux_*, i2c reroute */
 	{ "pbs_gpio67", PBSU + 0x270, PBSU + 0x278, D2_BOOT },	/* gpio6/7_conf_status, boot_strap_2 */
 	{ "nb_glob",    0xf0070000UL, 0xf0070040UL, D2_BOOT },	/* cpu/ddrc/fabric resets, power_ctrl */
-	{ "pcie_axi",   0xfd800080UL, 0xfd8000ccUL, D2_BOOT },	/* axi.pcie_status/pcie_global */
+	{ "pcie_axi",   0xfd800080UL, 0xfd8000ccUL, D2_BOOT },	/* axi.pcie_status/pcie_global; faults with link down, trapped */
 	{ "pcie_app",   0xfd802000UL, 0xfd80203cUL, D2_BOOT | D2_CORE },
 	/* full-only, most-likely-safe first */
 	{ "pbs_unit",   PBSU, PBSU + 0x278, 0 },
@@ -672,7 +674,7 @@ static const struct al_d2blk al_d2blks[] = {
 	{ "nb_ctr",     0xf0071000UL, 0xf007100cUL, 0 },
 	{ "nb_ver",     0xf0074400UL, 0xf0074400UL, 0 },
 	{ "nb_dram",    0xf0074800UL, 0xf0074850UL, 0 },
-	{ "pcie_glob",  0xfd800000UL, 0xfd801ffcUL, 0 },
+	{ "pcie_glob",  0xfd800000UL, 0xfd801ffcUL, D2_CORE },
 	{ "pll_sb",     0xfd860b00UL, 0xfd860b98UL, 0 },
 	{ "pll_nb",     0xfd860c00UL, 0xfd860c98UL, 0 },
 	{ "cmos",       0xfd860000UL, 0xfd860920UL, 0 },
@@ -680,6 +682,10 @@ static const struct al_d2blk al_d2blks[] = {
 	{ "sata0_cfg",  0xfc8f8000UL, 0xfc8f803cUL, 0 },
 	{ "sata1_cfg",  0xfc9f8000UL, 0xfc9f803cUL, 0 },
 	{ "eth0_cfg",   0xfc000000UL, 0xfc00003cUL, 0 },
+	{ "eth1_cfg",   0xfc100000UL, 0xfc10003cUL, 0 },	/* 1G port (AR8033 on MDIO 4) */
+	{ "eth1_ec",    0xfc105080UL, 0xfc1050acUL, 0 },	/* ec gen: en, mem_init, sw_reset */
+	{ "eth1_mac1g", 0xfc109000UL, 0xfc109044UL, 0 },	/* mdio_addr0/1 */
+	{ "eth1_macgen", 0xfc109900UL, 0xfc109948UL, 0 },	/* cfg, rgmii_cfg/stat, mdio_ctrl/mdio */
 	{ "ssm0_cfg",   0xfc400000UL, 0xfc40003cUL, 0 },
 	{ "pcie1_axi",  0xfd820000UL, 0xfd8200ccUL, 0 },
 	{ "pcie2_axi",  0xfd840000UL, 0xfd8400ccUL, 0 },
@@ -688,24 +694,61 @@ static const struct al_d2blk al_d2blks[] = {
 	{ "pcie_cfghdr", 0xfd810000UL, 0xfd8100fcUL, D2_CORE },
 };
 
-static void al_d2_line(const char *name, unsigned long off, unsigned long addr, u32 val, int w)
+/*
+ * SError trap: do_error() is __weak in arch/arm/lib/interrupts_64.c, so this overrides it.
+ * Returning goes exception_exit -> _restore_regs -> eret (arch/arm/cpu/armv8/exceptions.S).
+ */
+static volatile bool al_serror_trap;
+static volatile unsigned int al_serror_count;
+
+void do_error(struct pt_regs *pt_regs)
 {
-	printf("D2 %s+0x%lx 0x%08lx 0x%0*x\n", name, off, addr, w, val);
+	if (al_serror_trap) {
+		al_serror_count++;
+		return;
+	}
+	efi_restore_gd();
+	printf("\"Error\" handler, esr 0x%08lx\n", pt_regs->esr);
+	show_regs(pt_regs);
+	panic("Resetting CPU ...\n");
+}
+
+/* Masked read, dsb to complete it, then unmask+isb so a pending SError is taken here. */
+static bool al_d2_read(unsigned long a, u32 *val)
+{
+	unsigned int before = al_serror_count;
+
+	asm volatile("msr daifset, #4" ::: "memory");
+	*val = readl((void __iomem *)a);
+	asm volatile("dsb sy\n\tisb\n\tmsr daifclr, #4\n\tisb" ::: "memory");
+	return al_serror_count == before;
+}
+
+static void al_d2_line(const char *name, unsigned long off, unsigned long addr, bool ok, u32 val, int w)
+{
+	if (ok)
+		printf("D2 %s+0x%lx 0x%08lx 0x%0*x\n", name, off, addr, w, val);
+	else
+		printf("D2 %s+0x%lx 0x%08lx FAULT\n", name, off, addr);
 }
 
 static void al_d2_blk(const struct al_d2blk *b)
 {
-	unsigned long a;
-	unsigned long base;
-	u32 addr;
+	unsigned long a, base;
+	u32 addr, v;
 	char nm[24];
 	int pg, ty, off;
+	bool ok;
 
 	printf("D2BLK %s 0x%08lx 0x%08lx\n", b->name, b->start, b->end);
-	flush();	/* a faulting read resets the box: the log must name the block */
+	flush();
+	al_serror_trap = true;
 	if (!(b->flags & D2_SRDS)) {
-		for (a = b->start; a <= b->end; a += 4)
-			al_d2_line(b->name, a - b->start, a, readl((void __iomem *)a), 8);
+		for (a = b->start; a <= b->end; a += 4) {
+			ok = al_d2_read(a, &v);
+			al_d2_line(b->name, a - b->start, a, ok, v, 8);
+		}
+		al_serror_trap = false;
 		return;
 	}
 	base = b->start;	/* HAL al_serdes_grp_reg_read(): reg_addr @+0x110, reg_data @+0x114 */
@@ -715,8 +758,10 @@ static void al_d2_blk(const struct al_d2blk *b)
 				addr = (pg << 13) | (ty << 12) | off;
 				writel(addr, (void __iomem *)(base + 0x110));
 				snprintf(nm, sizeof(nm), "%.6s.p%d.%s", b->name, pg, ty ? "pcs" : "pma");
-				al_d2_line(nm, off, addr, readl((void __iomem *)(base + 0x114)) & 0xff, 2);
+				ok = al_d2_read(base + 0x114, &v);
+				al_d2_line(nm, off, addr, ok, v & 0xff, 2);
 			}
+	al_serror_trap = false;
 }
 
 /* mode: 0 boot set, 1 all, 2 one block by `only`; `skip` = ",a,b," */

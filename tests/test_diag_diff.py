@@ -42,3 +42,10 @@ def test_diff_changed_and_missing():
 
 def test_no_banner_no_blocks():
     assert dd.parse_blocks(["D2 a+0x0 0x1 0x2"]) == []
+
+
+def test_fault_value_diffs_against_number():
+    log = ["U-Boot 2026", "D2 a+0x0 0x1 0x5", "U-Boot 2026", "D2 a+0x0 0x1 FAULT"]
+    g, b = dd.pick(dd.parse_blocks(log), None, None)
+    assert dd.diff(g, b) == [(1, "a+0x0", 5, dd.FAULT)]
+    assert dd.fmt(dd.FAULT) == "FAULT"

@@ -23,8 +23,9 @@ sys.path.insert(0, str(HERE))
 from _repo import REPO, make_log  # noqa: E402
 
 log = make_log("diag-diff", stamped=False)
+FAULT = -1  # value stored for a register whose read SErrored
 BANNER = re.compile(r"U-Boot 2026")
-D2 = re.compile(r"^D2 (\S+) (0x[0-9a-fA-F]+) (0x[0-9a-fA-F]+)\s*$")
+D2 = re.compile(r"^D2 (\S+) (0x[0-9a-fA-F]+) (0x[0-9a-fA-F]+|FAULT)\s*$")
 
 
 def parse_blocks(lines: list[str]) -> list[dict]:
@@ -44,7 +45,10 @@ def parse_blocks(lines: list[str]) -> list[dict]:
             continue
         m = D2.match(ln.strip())
         if m and cur is not None:
-            cur["regs"][int(m.group(2), 16)] = (m.group(1), int(m.group(3), 16))
+            cur["regs"][int(m.group(2), 16)] = (
+                m.group(1),
+                FAULT if m.group(3) == "FAULT" else int(m.group(3), 16),
+            )
     return [b for b in blocks if b["regs"]]
 
 
@@ -73,7 +77,9 @@ def diff(a: dict, b: dict) -> list[tuple]:
 
 
 def fmt(v: int | None) -> str:
-    return "-" if v is None else f"0x{v:08x}"
+    if v is None:
+        return "-"
+    return "FAULT" if v == FAULT else f"0x{v:08x}"
 
 
 def main() -> int:
