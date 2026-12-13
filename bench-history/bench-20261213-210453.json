@@ -1,0 +1,69 @@
+{
+  "timestamp": "2026-12-13T21:04:53+11:00",
+  "commit": "ee7ae8e",
+  "host": "192.168.25.40",
+  "kernel": "",
+  "checks": [
+    {
+      "name": "eth 1G host->box",
+      "ok": true,
+      "detail": "919 Mbits/sec"
+    },
+    {
+      "name": "eth 1G box->host",
+      "ok": true,
+      "detail": "928 Mbits/sec"
+    },
+    {
+      "name": "eth 1G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 1G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "eth 10G host->box",
+      "ok": true,
+      "detail": "8.65 Gbits/sec"
+    },
+    {
+      "name": "eth 10G box->host",
+      "ok": true,
+      "detail": "7.88 Gbits/sec"
+    },
+    {
+      "name": "eth 10G v6 control udp",
+      "ok": true,
+      "detail": "100/100 arrived"
+    },
+    {
+      "name": "eth 10G v6 hop-by-hop udp csum",
+      "ok": true,
+      "detail": "100/100 arrived (lost ones failed the checksum)"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 71214 iops, pq0 20000 tests 0 fail 68945 iops, xor0 20000 tests 0 fail 70620 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 173 fail 17 iops, pq0 300 tests 275 fail 11 iops, xor0 300 tests 263 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "eth 1G host->box": 919.0,
+    "eth 1G box->host": 928.0,
+    "eth 10G host->box": 8650.0,
+    "eth 10G box->host": 7880.0,
+    "dma dma0chan0 copy iops": 71213.65,
+    "dma dma0chan0 xor iops": 70619.97,
+    "dma dma0chan0 pq iops": 68945.3
+  },
+  "info": {},
+  "all_ok": true
+}
