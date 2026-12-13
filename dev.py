@@ -1517,6 +1517,15 @@ def cmd_raid_ram_test(extra: list[str]) -> int:
 
 
 @command(
+    "N repeated 10G host->box iperf3 runs + rx drop counters, mean/spread for an A/B (scripts/eth-rx-ab.py)",
+    args="--label NAME [--runs N] [--secs S]",
+    kind="action",
+)
+def cmd_eth_rx_ab(extra: list[str]) -> int:
+    return _run_script("scripts/eth-rx-ab.py", extra)
+
+
+@command(
     "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
     args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
     kind="action",
