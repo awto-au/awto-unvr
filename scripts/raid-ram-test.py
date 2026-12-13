@@ -34,7 +34,9 @@ cleanup
 [ "$MODE" = sw ] && { rmmod al_dma && echo "al_dma unloaded"; }
 modprobe loop; modprobe raid456
 slab() { grep dmaengine-unmap /proc/slabinfo | awk '{printf "%%s=%%s ", $1, $2}'; echo; }
+chans() { for c in /sys/class/dma/dma0chan*; do printf "%%s=%%s " $(basename $c) $(cat $c/bytes_transferred 2>/dev/null); done; echo; }
 echo "slab before: $(slab)"
+echo "dma bytes before: $(chans)"
 dmesg -C
 DEVS=""
 for i in 0 1 2 3 4; do truncate -s 300M /dev/shm/rt$i; DEVS="$DEVS $(losetup -f --show /dev/shm/rt$i)"; done
@@ -49,6 +51,7 @@ echo "fio write: $(fio --name=w --filename=$MD --rw=write --bs=1M --direct=1 --i
 echo "fio randwrite 64k: $(fio --name=rw --filename=$MD --rw=randwrite --bs=64k --direct=1 --ioengine=libaio --iodepth=16 --runtime=$SECS --time_based --output-format=terse | cut -d';' -f48) KB/s"
 echo "slab after (array live): $(slab)"
 mdadm --stop /dev/md/ramtest >/dev/null 2>&1
+echo "dma bytes after: $(chans)"
 echo "slab after stop: $(slab)"
 echo "dmesg errors:"; dmesg | grep -iE "error|warn|bug|oops|unmap|dma" | head -n 10
 """
