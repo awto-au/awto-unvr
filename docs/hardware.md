@@ -327,6 +327,11 @@ at `POLL_ACTIVE` and never recovers.
   ASM1042A, not just local DWC-core register writes. Until that's
   worked out, "already trained, leave it alone" is the only safe path;
   do not add code that unconditionally disables/re-enables this link.
+- **Root-port USB disk with external power: PCIE_0 never links (#419).**
+  - Disk behind the hub, or direct on bus power only (no adapter external power): link up every cold boot.
+  - Disk direct with the adapter's external power: stock prints `PCIE_0 no link found`; LTSSM stuck Detect/Polling.Active; a prompt retrain does not recover.
+  - Cause is upstream of our code (stock decides first; register snapshots good vs bad show no difference). Likely the adapter back-powers the ASM1042A while the box is off (unmeasured).
+  - Decision: run the root-port disk bus-powered only. awto-uboot prints a banner when the controller did not start.
 - Internal PCIe (`pcie_int_ecam`) is unaffected — it's flat ECAM with no
   link/PHY/LTSSM concept at all, nothing to retrain.
 

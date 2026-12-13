@@ -1,0 +1,132 @@
+{
+  "timestamp": "2026-12-13T16:12:08+11:00",
+  "commit": "eaa9f44",
+  "host": "192.168.25.40",
+  "kernel": "7.4.0-rc6-perf-eaa9f44+",
+  "checks": [
+    {
+      "name": "health al_eth module",
+      "ok": true,
+      "detail": "al_eth_10g vermagic=7.4.0-rc6-perf-eaa9f44+, al_eth_1g vermagic=7.4.0-rc6-perf-eaa9f44+ running=7.4.0-rc6-perf-eaa9f44+"
+    },
+    {
+      "name": "health link enp0s1",
+      "ok": true,
+      "detail": "speed=1000 carrier=1 oper=up"
+    },
+    {
+      "name": "health link enp0s2",
+      "ok": true,
+      "detail": "speed=10000 carrier=1 oper=up"
+    },
+    {
+      "name": "health adaptive moderation off",
+      "ok": true,
+      "detail": "off on enp0s1, enp0s2"
+    },
+    {
+      "name": "health MAC counters",
+      "ok": true,
+      "detail": "all zero"
+    },
+    {
+      "name": "health queue drop counters",
+      "ok": true,
+      "detail": "no growth"
+    },
+    {
+      "name": "health kernel log",
+      "ok": false,
+      "detail": "1 line(s): [  274.105018] al_eth_10g 0000:00:02.0 enp0s2: Link is Down"
+    },
+    {
+      "name": "eth 1G",
+      "ok": false,
+      "detail": "iperf3 failed (rc=1): iperf3: error - unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: No route to host\n"
+    },
+    {
+      "name": "eth 10G",
+      "ok": false,
+      "detail": "iperf3 failed (rc=1): iperf3: error - unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: No route to host\n"
+    },
+    {
+      "name": "crypto xts(aes) [xts-aes-ce]",
+      "ok": true,
+      "detail": "600.0 MB/s (32.0MB in 0.05s)"
+    },
+    {
+      "name": "sata sda",
+      "ok": true,
+      "detail": "178.3 MB/sec"
+    },
+    {
+      "name": "sata sdc",
+      "ok": true,
+      "detail": "263.9 MB/sec"
+    },
+    {
+      "name": "usb sdb",
+      "ok": true,
+      "detail": "368.5 MB/sec"
+    },
+    {
+      "name": "usb sdb link",
+      "ok": true,
+      "detail": "5000 Mb/s negotiated"
+    },
+    {
+      "name": "net-ceiling 1x host->box",
+      "ok": true,
+      "detail": "6809 Mb/s (851 MB/s) cpu host 9% box 72%"
+    },
+    {
+      "name": "net-ceiling 1x box->host",
+      "ok": true,
+      "detail": "6004 Mb/s (751 MB/s) cpu host 9% box 16%"
+    },
+    {
+      "name": "net-ceiling 4x host->box",
+      "ok": true,
+      "detail": "6801 Mb/s (850 MB/s) cpu host 9% box 54%"
+    },
+    {
+      "name": "net-ceiling 4x box->host",
+      "ok": true,
+      "detail": "6007 Mb/s (751 MB/s) cpu host 8% box 20%"
+    },
+    {
+      "name": "dma copy+xor",
+      "ok": true,
+      "detail": "copy0 20000 tests 0 fail 71889 iops, pq0 20000 tests 0 fail 69325 iops, xor0 20000 tests 0 fail 69819 iops"
+    },
+    {
+      "name": "dma oversize",
+      "ok": true,
+      "detail": "copy0 300 tests 148 fail 20 iops, pq0 300 tests 288 fail 10 iops, xor0 300 tests 262 fail 11 iops"
+    }
+  ],
+  "metrics": {
+    "link enp0s1 speed Mbps": 1000.0,
+    "link enp0s2 speed Mbps": 10000.0,
+    "crypto xts(aes) [xts-aes-ce]": 600.0111414566318,
+    "sata sda": 178.26,
+    "sata sdc": 263.86,
+    "usb sdb": 368.53,
+    "usb sdb link": 5000.0,
+    "net-ceiling 1x host->box": 851.1783287910338,
+    "net-ceiling 1x box->host": 750.5380730150757,
+    "net-ceiling 4x host->box": 850.1523539806869,
+    "net-ceiling 4x box->host": 750.8588199673709,
+    "dma dma0chan0 copy iops": 71889.17,
+    "dma dma0chan0 xor iops": 69818.75,
+    "dma dma0chan0 pq iops": 69325.05
+  },
+  "info": {
+    "kernel": "7.4.0-rc6-perf-eaa9f44+",
+    "eth 1G v6 exthdr": "skipped: no global IPv6 on enp8s0",
+    "eth 10G v6 exthdr": "skipped: no global IPv6 on enp8s0",
+    "net-ceiling": "box enp0s2 192.168.25.41 74:ac:b9:41:a8:12 10000 Mb/s <-> host enp6s0 10000 Mb/s, neigh: 192.168.25.41 dev enp6s0 lladdr 74:ac:b9:41:a8:12 DELAY \n192.168.25.41 dev enp5s0 lladdr 74:ac:b9:41:a8:12 STALE \n192.168.25.41 dev enp8s0 FAILED",
+    "net-ceiling nic-bytes": "host enp6s0 rx +15.7 GB tx +17.1 GB; box enp0s2 rx +17.6 GB tx +15.6 GB"
+  },
+  "all_ok": false
+}

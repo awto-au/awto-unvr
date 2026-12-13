@@ -606,8 +606,8 @@ static int al_pcie_ext0_bringup(void)
 	printf("al-pcie-ext0: bring-up applied (RC mode, x1 lane, 1 PF, link start)\n");
 	al_pcie_ext0_link_retrain_wait(was_in_reset ? AL_PCIE_LINK_WAIT_RESET_US :
 				       AL_PCIE_LINK_WAIT_TOTAL_US);
-	/* Still in Detect = ASM1042A never presented its receiver (#419). */
-	if (al_pcie_ext0_ltssm_state() <= 1) {
+	/* Stock left the core in reset and the link still is not up (#419). */
+	if (was_in_reset && al_pcie_ext0_ltssm_state() < AL_PCIE_LTSSM_STATE_L0) {
 		al_usb_ctrl_dead = true;
 		al_usb_ctrl_dead_alert();
 	}
