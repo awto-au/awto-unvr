@@ -18,6 +18,8 @@
 #include <i2c.h>
 #include <init.h>
 #include <pci.h>
+#include <stdio.h>
+#include <vsprintf.h>
 #include <asm/armv8/mmu.h>
 #include <asm/global_data.h>
 #include <asm/io.h>
@@ -629,6 +631,122 @@ static const unsigned long al_gpio_bank_base[AL_GPIO_BANK_COUNT] = {
 #define AL_CCU_SLAVE3_SNOOP	0x4000	/* slaves[3].snoop_control_register, cluster 0 */
 #define AL_CCU_SLAVE4_SNOOP	0x5000	/* slaves[4].snoop_control_register, cluster 1 */
 
+
+/*
+ * #419 wide register snapshot, one `D2 <blk>+0xOFF 0xADDR 0xVAL` line each.
+ * Offsets: tmp/refs/delroth-alpine_hal/reg_xref_alpine_v2.txt (pbs/nb_service/pll/cmos/serdes/pcie0/gpio).
+ * BOOT = read at boot (HAL/stock already touches it); the rest runs only via `aldiag2 full`.
+ * CORE = PCIe ext0 core regs, skipped while the core is in reset. SRDS = indirect HSSP PMA/PCS pages.
+ */
+#define D2_BOOT	1
+#define D2_CORE	2
+#define D2_SRDS	4
+struct al_d2blk { const char *name; unsigned long start, end; u8 flags; };
+#define D2_GPIO(n, b) \
+	{ "gpio" #n "_d", (b) + 0x3fc, (b) + 0x3fc, D2_BOOT }, \
+	{ "gpio" #n "_c", (b) + 0x400, (b) + 0x420, D2_BOOT }
+#define PBSU	0xfd8a8000UL
+#define SRDS_G(n) { "srds" #n "_ind", 0xfd8c0000UL + 0x400 * (n), 0, D2_SRDS }, \
+	{ "srds" #n "_gen", 0xfd8c0100UL + 0x400 * (n), 0xfd8c03e0UL + 0x400 * (n), 0 }
+static const struct al_d2blk al_d2blks[] = {
+	D2_GPIO(0, 0xfd887000UL), D2_GPIO(1, 0xfd888000UL), D2_GPIO(2, 0xfd889000UL),
+	D2_GPIO(3, 0xfd88a000UL), D2_GPIO(4, 0xfd88b000UL), D2_GPIO(5, 0xfd897000UL),
+	{ "pbs_pcie",   PBSU + 0xe0,  PBSU + 0xec,  D2_BOOT },	/* pcie_conf_0/1, serdes_mux_pipe */
+	{ "pbs_boot",   PBSU + 0x110, PBSU + 0x110, D2_BOOT },	/* boot_strap */
+	{ "pbs_mux",    PBSU + 0x138, PBSU + 0x144, D2_BOOT },	/* pbs_mux_sel_0..3 */
+	{ "pbs_gen",    PBSU + 0x158, PBSU + 0x15c, D2_BOOT },	/* gen_conf, chip_id */
+	{ "pbs_gpio",   PBSU + 0x180, PBSU + 0x190, D2_BOOT },	/* gpio0..4_conf_status */
+	{ "pbs_smuxm",  PBSU + 0x1d4, PBSU + 0x1dc, D2_BOOT },	/* serdes_mux_multi, ulpi mux */
+	{ "pbs_gpio5",  PBSU + 0x1e4, PBSU + 0x1e4, D2_BOOT },
+	{ "pbs_mux2",   PBSU + 0x220, PBSU + 0x248, D2_BOOT },	/* mux_sel_4..7, serdes_mux_*, i2c reroute */
+	{ "pbs_gpio67", PBSU + 0x270, PBSU + 0x278, D2_BOOT },	/* gpio6/7_conf_status, boot_strap_2 */
+	{ "nb_glob",    0xf0070000UL, 0xf0070040UL, D2_BOOT },	/* cpu/ddrc/fabric resets, power_ctrl */
+	{ "pcie_axi",   0xfd800080UL, 0xfd8000ccUL, D2_BOOT },	/* axi.pcie_status/pcie_global */
+	{ "pcie_app",   0xfd802000UL, 0xfd80203cUL, D2_BOOT | D2_CORE },
+	/* full-only, most-likely-safe first */
+	{ "pbs_unit",   PBSU, PBSU + 0x278, 0 },
+	{ "pbs_tid",    PBSU + 0x400, PBSU + 0x478, 0 },
+	{ "pbs_caps",   PBSU + 0x700, PBSU + 0x718, 0 },
+	{ "pbs_bar",    PBSU + 0x1000, PBSU + 0x11e8, 0 },
+	{ "nb_all",     0xf0070000UL, 0xf0070170UL, 0 },
+	{ "nb_ctr",     0xf0071000UL, 0xf007100cUL, 0 },
+	{ "nb_ver",     0xf0074400UL, 0xf0074400UL, 0 },
+	{ "nb_dram",    0xf0074800UL, 0xf0074850UL, 0 },
+	{ "pcie_glob",  0xfd800000UL, 0xfd801ffcUL, 0 },
+	{ "pll_sb",     0xfd860b00UL, 0xfd860b98UL, 0 },
+	{ "pll_nb",     0xfd860c00UL, 0xfd860c98UL, 0 },
+	{ "cmos",       0xfd860000UL, 0xfd860920UL, 0 },
+	SRDS_G(0), SRDS_G(1), SRDS_G(2), SRDS_G(3),
+	{ "sata0_cfg",  0xfc8f8000UL, 0xfc8f803cUL, 0 },
+	{ "sata1_cfg",  0xfc9f8000UL, 0xfc9f803cUL, 0 },
+	{ "eth0_cfg",   0xfc000000UL, 0xfc00003cUL, 0 },
+	{ "ssm0_cfg",   0xfc400000UL, 0xfc40003cUL, 0 },
+	{ "pcie1_axi",  0xfd820000UL, 0xfd8200ccUL, 0 },
+	{ "pcie2_axi",  0xfd840000UL, 0xfd8400ccUL, 0 },
+	{ "pcie3_axi",  0xfd900000UL, 0xfd9000ccUL, 0 },
+	{ "pcie_appfull", 0xfd802000UL, 0xfd8023fcUL, D2_CORE },
+	{ "pcie_cfghdr", 0xfd810000UL, 0xfd8100fcUL, D2_CORE },
+};
+
+static void al_d2_line(const char *name, unsigned long off, unsigned long addr, u32 val, int w)
+{
+	printf("D2 %s+0x%lx 0x%08lx 0x%0*x\n", name, off, addr, w, val);
+}
+
+static void al_d2_blk(const struct al_d2blk *b)
+{
+	unsigned long a;
+	unsigned long base;
+	u32 addr;
+	char nm[24];
+	int pg, ty, off;
+
+	printf("D2BLK %s 0x%08lx 0x%08lx\n", b->name, b->start, b->end);
+	flush();	/* a faulting read resets the box: the log must name the block */
+	if (!(b->flags & D2_SRDS)) {
+		for (a = b->start; a <= b->end; a += 4)
+			al_d2_line(b->name, a - b->start, a, readl((void __iomem *)a), 8);
+		return;
+	}
+	base = b->start;	/* HAL al_serdes_grp_reg_read(): reg_addr @+0x110, reg_data @+0x114 */
+	for (pg = 0; pg <= 4; pg++)
+		for (ty = 0; ty <= 1; ty++)
+			for (off = 0; off <= 0xff; off++) {
+				addr = (pg << 13) | (ty << 12) | off;
+				writel(addr, (void __iomem *)(base + 0x110));
+				snprintf(nm, sizeof(nm), "%.6s.p%d.%s", b->name, pg, ty ? "pcs" : "pma");
+				al_d2_line(nm, off, addr, readl((void __iomem *)(base + 0x114)) & 0xff, 2);
+			}
+}
+
+/* mode: 0 boot set, 1 all, 2 one block by `only`; `skip` = ",a,b," */
+static void al_d2_dump(int mode, const char *only, const char *skip)
+{
+	bool in_reset = al_pcie_ext0_core_in_reset();
+	char key[32];
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(al_d2blks); i++) {
+		const struct al_d2blk *b = &al_d2blks[i];
+
+		snprintf(key, sizeof(key), ",%s,", b->name);
+		if (mode == 0 && !(b->flags & D2_BOOT))
+			continue;
+		if (mode == 2 && strcmp(only, b->name))
+			continue;
+		if (skip && strstr(skip, key)) {
+			printf("D2BLK %s SKIPPED\n", b->name);
+			continue;
+		}
+		if ((b->flags & D2_CORE) && in_reset) {
+			printf("D2BLK %s SKIPPED core-in-reset\n", b->name);
+			continue;
+		}
+		al_d2_blk(b);
+	}
+	printf("D2BLK done\n");
+}
+
 static void al_diag_dump(void)
 {
 	int i;
@@ -690,6 +808,7 @@ ccu_gpio:
 		printf("GPIO bank %d @ 0x%08lx = 0x%02x\n", i, al_gpio_bank_base[i],
 		       readl((void __iomem *)(al_gpio_bank_base[i] + AL_PL061_GPIODATA_ALL)) & 0xff);
 
+	al_d2_dump(0, NULL, NULL);
 	printf("=== al-diag done ===\n\n");
 }
 
@@ -700,6 +819,35 @@ static int do_aldiag(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv
 }
 U_BOOT_CMD(aldiag, 1, 0, do_aldiag,
 	   "dump PCIe ext0 + GPIO diagnostic registers (#140)", "");
+
+/* aldiag2 [full | blk <name> | list] [skip=a,b] (#419) */
+static int do_aldiag2(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+{
+	char skip[96] = "";
+	const char *only = NULL;
+	int i, mode = 0;
+
+	for (i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "full")) {
+			mode = 1;
+		} else if (!strcmp(argv[i], "blk") && i + 1 < argc) {
+			mode = 2;
+			only = argv[++i];
+		} else if (!strcmp(argv[i], "list")) {
+			for (mode = 0; mode < ARRAY_SIZE(al_d2blks); mode++)
+				printf("%s%s\n", al_d2blks[mode].name,
+				       al_d2blks[mode].flags & D2_BOOT ? " (boot)" : "");
+			return CMD_RET_SUCCESS;
+		} else if (!strncmp(argv[i], "skip=", 5)) {
+			snprintf(skip, sizeof(skip), ",%s,", argv[i] + 5);
+		}
+	}
+	al_d2_dump(mode, only, skip[0] ? skip : NULL);
+	return CMD_RET_SUCCESS;
+}
+U_BOOT_CMD(aldiag2, 5, 0, do_aldiag2,
+	   "wide D2 register snapshot (#419)",
+	   "[full | blk <name> | list] [skip=a,b]  - full is not boot-safe; D2BLK lines name the block before each read");
 
 /* Defined below (CCU section) - forward-declared so board_init() can apply
  * it before any manual usb/pci command, not just at bootm time (#140). */

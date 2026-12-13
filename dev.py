@@ -1527,6 +1527,15 @@ def cmd_boot_id(extra: list[str]) -> int:
 
 
 @command(
+    "diff awto-uboot D2 register dumps, good vs bad PCIe link boot (scripts/diag-diff.py, #419)",
+    args="[--log F] [--good N --bad N] [--list]",
+    kind="action",
+)
+def cmd_diag_diff(extra: list[str]) -> int:
+    return _run_script("scripts/diag-diff.py", extra)
+
+
+@command(
     "receive the box's kernel log over netconsole UDP into tmp/logs/netconsole.log - "
     "the console when no serial is attached (scripts/netconsole-listen.py)",
     args="[--port 6666]",
