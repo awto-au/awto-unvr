@@ -1508,6 +1508,15 @@ def cmd_gpio_watch(extra: list[str]) -> int:
 
 
 @command(
+    "md RAID5 on tmpfs loop devices: resync speed + dmaengine-unmap leak check, no disks (scripts/raid-ram-test.py)",
+    args="[--mode dma|sw] [--secs N]",
+    kind="action",
+)
+def cmd_raid_ram_test(extra: list[str]) -> int:
+    return _run_script("scripts/raid-ram-test.py", extra)
+
+
+@command(
     "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
     args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
     kind="action",
