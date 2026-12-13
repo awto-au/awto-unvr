@@ -103,6 +103,25 @@ def test_unmask_after_napi_complete_has_a_write_barrier():
         assert "wmb();" in b[i:u], fn
 
 
+def test_unmask_is_followed_by_a_completion_recheck():
+    # #418: a completion landing before the unmask raises no edge
+    for fn, ring, chk in (
+        ("al_eth_tx_poll", "tx_ring", "al_eth_tx_comp_pending("),
+        ("al_eth_rx_poll_finish", "rx_ring", "al_eth_rx_comp_pending("),
+    ):
+        b = body(fn)
+        u = b.index(f"al_reg_write32_relaxed({ring}->unmask_reg_offset")
+        tail = b[u:]
+        assert "al_eth_vector_recheck(" in tail and chk in tail, fn
+    assert "mb();" in body("al_eth_rx_poll_finish")
+
+
+def test_vector_counters_are_exposed_through_ethtool():
+    for name in ("vector_stalls", "vector_repolls"):
+        for d in ("TX", "RX"):
+            assert f"AL_ETH_ETHTOOL_STAT_{d}_ENTRY({name})" in SRC, (d, name)
+
+
 def test_mgmt_handler_drains_secondary_causes_to_zero_after_group_d():
     b = body("al_eth_intr_msix_mgmt")
     d = b.index("AL_INT_GROUP_D")

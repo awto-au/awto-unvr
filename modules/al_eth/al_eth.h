@@ -193,6 +193,8 @@ struct al_eth_stats_tx {
 	u64 dma_mapping_err;	/* head or frag DMA mapping failed */
 	u64 csum_err;		/* checksum/TSO setup failed */
 	u64 frag_err;		/* more frags than the descriptor limit */
+	u64 vector_stalls;	/* watchdog re-polled a masked vector with no poll pending */
+	u64 vector_repolls;	/* poll re-scheduled itself: completions pending after unmask (#418) */
 };
 
 struct al_eth_stats_rx {
@@ -204,6 +206,8 @@ struct al_eth_stats_rx {
 	u64 dropped;		/* completions flagged in error, discarded */
 	u64 refill_fail;	/* rx_poll left the ring short of buffers */
 	u64 empty_ring;		/* watchdog found the ring empty and kicked NAPI */
+	u64 vector_stalls;	/* watchdog re-polled a masked vector with no poll pending */
+	u64 vector_repolls;	/* poll re-scheduled itself: completions pending after unmask (#418) */
 };
 
 struct al_eth_ring {
@@ -238,7 +242,6 @@ struct al_eth_ring {
 	u8 empty_rx_queue;	/* RX only: consecutive empty looks by the watchdog */
 	u16 tx_comp_carry;	/* acked tx descs of a packet not yet whole (#379) */
 	u8 stuck_ticks;		/* consecutive watchdog ticks: vector masked, NAPI idle */
-	unsigned int vector_stalls; /* times the watchdog re-polled a stuck vector */
 
 	struct u64_stats_sync syncp;
 	union {

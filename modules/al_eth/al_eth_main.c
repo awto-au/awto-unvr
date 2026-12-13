@@ -55,6 +55,7 @@
 #include "al_init_eth_lm.h"
 
 #include "al_eth.h"
+#include "al_eth_recheck.h"
 #include "al_eth_phylink.h"
 #include "al_hal_udma_iofic.h"
 #include "al_hal_udma_debug.h"
@@ -3732,6 +3733,11 @@ al_eth_tx_poll(struct napi_struct *napi, int budget)
 	/* SCHED must be visible as clear before the vector can fire again (#379) */
 	wmb();
 	al_reg_write32_relaxed(tx_ring->unmask_reg_offset, tx_ring->unmask_val);
+	/* a completion landing before the unmask raised no edge (#418) */
+	al_eth_vector_recheck(napi,
+			      al_eth_tx_comp_pending(tx_ring->dma_q,
+						     READ_ONCE(tx_ring->next_to_use) != next_to_clean),
+			      &tx_ring->tx_stats.vector_repolls);
 	return 0;
 }
 
@@ -3804,6 +3810,10 @@ al_eth_rx_poll_finish(struct al_eth_adapter *adapter, struct al_eth_ring *rx_rin
 		/* SCHED must be visible as clear before the vector can fire again (#379) */
 		wmb();
 		al_reg_write32_relaxed(rx_ring->unmask_reg_offset, rx_ring->unmask_val);
+		/* order the unmask before the ring read; a completion landing before it raised no edge (#418) */
+		mb();
+		al_eth_vector_recheck(napi, al_eth_rx_comp_pending(rx_ring->dma_q),
+				      &rx_ring->rx_stats.vector_repolls);
 	}
 }
 
@@ -3851,6 +3861,7 @@ static void al_eth_check_for_stuck_vectors(struct al_eth_adapter *adapter)
 	void __iomem *iofic = al_udma_iofic_reg_base_get(regs_base, AL_UDMA_IOFIC_LEVEL_PRIMARY);
 	u32 mask_b = al_iofic_read_mask(iofic, AL_INT_GROUP_B);
 	u32 mask_c = al_iofic_read_mask(iofic, AL_INT_GROUP_C);
+	u64 stalls, *cnt;
 	int i;
 
 	for (i = 0; i < adapter->num_rx_queues + adapter->num_tx_queues; i++) {
@@ -3869,9 +3880,12 @@ static void al_eth_check_for_stuck_vectors(struct al_eth_adapter *adapter)
 			continue;
 
 		ring->stuck_ticks = 0;
-		ring->vector_stalls++;
-		netdev_warn(adapter->netdev, "%s queue %d: vector masked with no poll pending, polling to recover (stall %u)\n",
-			    rx ? "rx" : "tx", q, ring->vector_stalls);
+		cnt = rx ? &ring->rx_stats.vector_stalls : &ring->tx_stats.vector_stalls;
+		u64_stats_update_begin(&ring->syncp);
+		stalls = ++*cnt;
+		u64_stats_update_end(&ring->syncp);
+		netdev_warn(adapter->netdev, "%s queue %d: vector masked with no poll pending, polling to recover (stall %llu)\n",
+			    rx ? "rx" : "tx", q, stalls);
 		napi_schedule(napi);
 	}
 }
@@ -5282,6 +5296,8 @@ static const struct al_eth_ethtool_stats al_eth_ethtool_stats_tx_strings[] = {
 	AL_ETH_ETHTOOL_STAT_TX_ENTRY(dma_mapping_err),
 	AL_ETH_ETHTOOL_STAT_TX_ENTRY(csum_err),
 	AL_ETH_ETHTOOL_STAT_TX_ENTRY(frag_err),
+	AL_ETH_ETHTOOL_STAT_TX_ENTRY(vector_stalls),
+	AL_ETH_ETHTOOL_STAT_TX_ENTRY(vector_repolls),
 };
 
 static const struct al_eth_ethtool_stats al_eth_ethtool_stats_rx_strings[] = {
@@ -5293,6 +5309,8 @@ static const struct al_eth_ethtool_stats al_eth_ethtool_stats_rx_strings[] = {
 	AL_ETH_ETHTOOL_STAT_RX_ENTRY(dropped),
 	AL_ETH_ETHTOOL_STAT_RX_ENTRY(refill_fail),
 	AL_ETH_ETHTOOL_STAT_RX_ENTRY(empty_ring),
+	AL_ETH_ETHTOOL_STAT_RX_ENTRY(vector_stalls),
+	AL_ETH_ETHTOOL_STAT_RX_ENTRY(vector_repolls),
 };
 
 #define AL_ETH_ETHTOOL_STATS_ARRAY_GLOBAL	ARRAY_SIZE(al_eth_ethtool_stats_global_strings)
