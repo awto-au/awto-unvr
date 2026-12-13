@@ -1499,6 +1499,15 @@ def cmd_uenv_args(extra: list[str]) -> int:
 
 
 @command(
+    "install/remove/status/tail the always-on GPIO change logger service on woomera (scripts/gpio-watch-install.py)",
+    args="install|remove|status|tail [-n N]",
+    kind="action",
+)
+def cmd_gpio_watch(extra: list[str]) -> int:
+    return _run_script("scripts/gpio-watch-install.py", extra)
+
+
+@command(
     "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
     args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
     kind="action",

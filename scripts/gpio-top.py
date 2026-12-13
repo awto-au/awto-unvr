@@ -543,9 +543,12 @@ def main() -> int:
         print(f"/dev/mem open failed ({e}) -- run as root", file=sys.stderr)
         return 2
 
-    log_dir = Path(__file__).resolve().parent.parent / "tmp" / "logs"
+    default_dir = Path(__file__).resolve().parent.parent / "tmp" / "logs"
+    log_dir = Path(os.environ.get("GPIO_TOP_LOG_DIR", default_dir))
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"gpio-top-changes-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    # service mode: one appended file across restarts/boots
+    stamp = "" if os.environ.get("GPIO_TOP_LOG_DIR") else f"-{time.strftime('%Y%m%d-%H%M%S')}"
+    log_path = log_dir / f"gpio-top-changes{stamp}.log"
     print(f"logging GPIO changes to {log_path}")
     with open(log_path, "a") as log_f:
         if once:
