@@ -769,6 +769,23 @@ def bench_crypto(host: str, password: str, total_mb: int, report: Report) -> Non
         report.add(f"crypto {CRYPTO_ALG}", False, r.get("error", "op failed"))
 
 
+def parse_7z_total(text: str) -> int | None:
+    for line in reversed(text.splitlines()):
+        if line.startswith("Tot:"):
+            return int(line.split()[-1])
+    return None
+
+
+def bench_cpu(host: str, password: str, report: Report) -> None:
+    # `7z b 1` takes 83 s on 4 cores at 2000 MHz; limit 1.25x = 105 s
+    rc, out = run_remote(host, password, "7z b 1", timeout=105)
+    mips = parse_7z_total(out)
+    if mips is None:
+        report.add("cpu 7z", False, f"rc={rc} no Tot line: {out.strip()[-200:]}")
+        return
+    report.add("cpu 7z", True, f"{mips} MIPS total, 4 threads", metric=mips)
+
+
 # ======== Disk / USB (hdparm -t --direct) ========
 
 
@@ -3710,6 +3727,9 @@ def run_subtests(
     if not args.skip_crypto:
         check()
         bench_crypto(host, pw, args.crypto_mb, report)
+    if not args.skip_cpu:
+        check()
+        bench_cpu(host, pw, report)
     if not args.skip_disk:
         check()
         bench_disks(host, pw, _box_disks(host, pw, "sata"), "sata", report)
@@ -3995,6 +4015,7 @@ def main() -> int:
     ap.add_argument("--skip-health", action="store_true")
     ap.add_argument("--skip-eth", action="store_true")
     ap.add_argument("--skip-crypto", action="store_true")
+    ap.add_argument("--skip-cpu", action="store_true")
     ap.add_argument("--skip-disk", action="store_true")
     ap.add_argument("--skip-usb", action="store_true")
     ap.add_argument("--skip-dma", action="store_true")
