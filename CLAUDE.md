@@ -62,6 +62,7 @@ Checked 2026-11-28: box has `enp0s1` 1G (cable out) + `enp0s2` 10G (static .41, 
 - **Console timestamps lag the command** — use `time` on the box (read 250 MB/s off timestamps where `time` said 43).
 
 ## Where things live
+- `docs/speeds.md` — rated | board | stock | ours speed per interface, with the reason for any gap.
 - `docs/improvements-over-stock.md` — ledger of every deliberate difference from stock firmware. Any setting, patch or tuning that differs from stock gets a row (issue + measurement file).
 - `dts/alpine-v2-ubnt-unvr-ea16.dts` — Linux DT, built to `/boot/unvr.dtb` on the SSD.
 - `uboot-port/arch/dts/awto-alpine-v2-unvr-uboot.dts` — compiled **into** `u-boot.bin`.
