@@ -30,7 +30,9 @@ ROOT = HERE.parent
 OUT = ROOT / "tmp" / "stock4"
 SECTIONS = ROOT / "tmp" / "sections"
 LIVE_DTB = ROOT / "docs" / "hw-reference" / "20260816-104601" / "live.dtb"
-BOOTARGS = "pci=pcie_bus_perf console=ttyS0,115200 sysid=ea16 ubnthal.sysid=ea16 reboot=warm"
+BOOTARGS = (
+    "pci=pcie_bus_perf console=ttyS0,115200 sysid=ea16 ubnthal.sysid=ea16 reboot=warm"
+)
 # tar of ~60 MB of libs from the Debian rootfs and Fedora: 60 s stall bound.
 SSH_TIMEOUT_S = 60
 
@@ -153,7 +155,11 @@ def build() -> int:
     (tree / "init").write_text(init_script())
     (tree / "init").chmod(0o755)
     names = subprocess.run(
-        ["find", ".", "-mindepth", "1"], cwd=tree, capture_output=True, text=True, check=True
+        ["find", ".", "-mindepth", "1"],
+        cwd=tree,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     cpio = subprocess.run(
         ["cpio", "-o", "-H", "newc", "--owner", "0:0", "--quiet"],
