@@ -152,6 +152,10 @@ def gpioget_chip(chip: str, n_lines: int) -> list[int] | None:
         return None
 
 
+# SoC pins not written to the change log: 31 = ulogo_blue blink (~1 Hz, 7 MB/day)
+LOG_SKIP_SOC = frozenset({31})
+
+
 def log_changes(
     log_f,
     source: str,
@@ -173,7 +177,7 @@ def log_changes(
             continue
         if changed_at is not None:
             changed_at[(source, i)] = time.monotonic()
-        if log_f is None:
+        if log_f is None or (source == "SoC" and i in LOG_SKIP_SOC):
             continue
         label = (
             labels.get(i, ("",))[0]
