@@ -1526,6 +1526,15 @@ def cmd_eth_rx_ab(extra: list[str]) -> int:
 
 
 @command(
+    "install a built kernel + modules onto the UniFi stick through woomera (scripts/unifi-install-kernel.py)",
+    args="--variant kasan|debug|perf [--diag-delay S]",
+    kind="action",
+)
+def cmd_unifi_install_kernel(extra: list[str]) -> int:
+    return _run_script("scripts/unifi-install-kernel.py", extra)
+
+
+@command(
     "count kernel panics per clock config: reboot cycles + sustained load (scripts/stability-ab.py, #414)",
     args="[--configs 'CPU/DDR[/L2];...'] [--cycles N] [--load-min M]",
     kind="action",
