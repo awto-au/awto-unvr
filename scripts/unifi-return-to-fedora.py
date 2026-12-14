@@ -206,7 +206,10 @@ def install(root: str) -> int:
     with open(f"{root}{SBIN}", "w") as f:
         f.write(body)
     os.chmod(f"{root}{SBIN}", 0o755)
-    with open(f"{root}/etc/systemd/system/{UNIT}", "w") as f:
+    unit_path = f"{root}/etc/systemd/system/{UNIT}"
+    if os.path.islink(unit_path):
+        os.unlink(unit_path)  # a mask symlink would swallow the write
+    with open(unit_path, "w") as f:
         f.write(UNIT_TEXT)
     wants = f"{root}/etc/systemd/system/multi-user.target.wants"
     os.makedirs(wants, exist_ok=True)
