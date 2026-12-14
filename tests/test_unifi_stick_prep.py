@@ -61,6 +61,7 @@ def test_prep_idempotent(tmp_path):
         "mtd",
         "ofpart",
         "spi_nor",
+        "mtdblock",
     ]
     assert (root / "root/.ssh/authorized_keys").read_text() == "ssh-ed25519 AAAA test\n"
     assert (

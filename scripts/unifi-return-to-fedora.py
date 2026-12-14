@@ -8,9 +8,8 @@
   sudo python3 scripts/unifi-return-to-fedora.py prep ROOT [--modroot DIR] [--pubkey F]
       # on the HOST, stick p2 mounted at ROOT: everything below, idempotent (re-run = no change)
 
-- run: wait 90 s, save diagnostics to /var/log/awto-diag-*/ on the stick, then mount the SSD's Fedora root,
-  rename /boot/awto/unifi -> unifi.disabled, sync, reboot.
-- awto-uboot then cannot load the profile and falls back to /boot/uImage (Fedora).
+- run: wait DIAG_DELAY_S, save diagnostics to /var/log/awto-diag-*/ on the stick, reboot.
+- bootonce is consumed before bootm, so the next boot is the default profile (Fedora on the Micron).
 - prep: return-to-fedora unit + static 10G address (systemd-networkd, MAC match, registry IP) + sshd
   (authorized key, host keys, unit enabled) + our kernel modules (--modroot = build modroot) with
   depmod and modules-load.d (mtd, ofpart, spi_nor) so the "EEPROM" MTD partition exists (#383).
@@ -20,7 +19,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -80,32 +78,7 @@ def diag() -> None:
 def run() -> int:
     time.sleep(DIAG_DELAY_S)
     diag()
-    dev = f"/dev/disk/by-partuuid/{SSD_PARTUUID}"
-    t0 = time.monotonic()
-    while not os.path.exists(dev):
-        if time.monotonic() - t0 > WAIT_S:
-            log(
-                f"SSD {dev} not found after {WAIT_S}s: rebooting anyway (bootonce is consumed)"
-            )
-            subprocess.run(["systemctl", "reboot"], check=False)
-            return 1
-        time.sleep(1)
-    os.makedirs(MNT, exist_ok=True)
-    subprocess.run(["mount", "-t", "ext4", dev, MNT], check=True)
-    try:
-        src = f"{MNT}/{PROFILE}"
-        if not os.path.isdir(src):
-            log(f"{src} absent: rebooting")
-            subprocess.run(["umount", MNT], check=False)
-            subprocess.run(["systemctl", "reboot"], check=False)
-            return 0
-        if os.path.exists(src + ".disabled"):
-            shutil.rmtree(src + ".disabled")
-        os.replace(src, src + ".disabled")
-        os.sync()
-        log(f"renamed {src} -> {src}.disabled; rebooting")
-    finally:
-        subprocess.run(["umount", MNT], check=False)
+    # bootonce is already consumed, so a plain reboot lands on the default profile
     subprocess.run(["systemctl", "reboot"], check=False)
     return 0
 
@@ -211,6 +184,16 @@ def install(root: str) -> int:
         os.unlink(unit_path)  # a mask symlink would swallow the write
     with open(unit_path, "w") as f:
         f.write(UNIT_TEXT)
+    tools = f"{root}/sbin/ubnt-tools"
+    if os.path.exists(tools) and not os.path.exists(tools + ".real"):
+        os.rename(tools, tools + ".real")
+    if os.path.exists(tools + ".real"):
+        shim = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "unifi-ubnt-tools-shim.py"
+        )
+        with open(shim) as f, open(tools, "w") as g:
+            g.write(f.read())
+        os.chmod(tools, 0o755)
     wants = f"{root}/etc/systemd/system/multi-user.target.wants"
     os.makedirs(wants, exist_ok=True)
     link = f"{wants}/{UNIT}"
