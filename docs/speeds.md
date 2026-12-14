@@ -7,7 +7,7 @@
 | Interface | Rated max | Board allows | Stock | Ours | Why the gap |
 |---|---|---|---|---|---|
 | CPU (4x A57) | ? | strap 1700 MHz | 1700 MHz | 2000 MHz | 2100 fails with/without WFI, PLL OD, chicken bits (#29); 2000 final |
-| DDR | ? | 2400 selectable (`ddr_mhz`) | 1866 MT/s | 2133 MT/s | 2400 not tested |
+| DDR | 2400 (parts `-BCRC`; SPD caps at 1866) | 2400 selectable (`ddr_mhz`) | 1866 MT/s | 2133 MT/s | 2400 trains OK ~18/20 (`al_ddr_init=-5` fails), 2133 0/39; boots 20/20 at 2133 (#393) |
 | 10G Ethernet (SFP+) | 10 Gbit/s | 10 Gbit/s | 10G SFP; MDIO 2500 kHz | 10000 Mb/s full | none; 9.40 Gbit/s RX measured |
 | 1G Ethernet | 1 Gbit/s | 1 Gbit/s | 100 Mb/s in capture; MDIO 1000 kHz | 1000 Mb/s full | none; stock 100 Mb/s was that link at capture time |
 | External PCIe (ASM1042A xHCI) | Gen2 x1 (5 GT/s) | Gen2 x1 | Gen2 x1 | Gen2 x1 | none; ASM1042A is Gen2 |
