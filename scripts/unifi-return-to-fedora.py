@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 
-SSD_PARTUUID = "dcdc291e-9956-48cd-9d7c-48219877881a"  # Fedora root on the SSD (p2)
+SSD_PARTUUID = "1b2668e6-4506-4629-9bd0-f6f5c22f1e59"  # Fedora root on the USB Micron SSD (p2); SATA SSD wiped 2026-12-02
 PROFILE = "boot/awto/unifi"
 MNT = "/run/awto-ssd"
 LOG = "/var/log/awto-return.log"
@@ -84,7 +84,10 @@ def run() -> int:
     t0 = time.monotonic()
     while not os.path.exists(dev):
         if time.monotonic() - t0 > WAIT_S:
-            log(f"SSD {dev} not found after {WAIT_S}s: giving up")
+            log(
+                f"SSD {dev} not found after {WAIT_S}s: rebooting anyway (bootonce is consumed)"
+            )
+            subprocess.run(["systemctl", "reboot"], check=False)
             return 1
         time.sleep(1)
     os.makedirs(MNT, exist_ok=True)
@@ -92,7 +95,9 @@ def run() -> int:
     try:
         src = f"{MNT}/{PROFILE}"
         if not os.path.isdir(src):
-            log(f"{src} absent: nothing to do")
+            log(f"{src} absent: rebooting")
+            subprocess.run(["umount", MNT], check=False)
+            subprocess.run(["systemctl", "reboot"], check=False)
             return 0
         if os.path.exists(src + ".disabled"):
             shutil.rmtree(src + ".disabled")
