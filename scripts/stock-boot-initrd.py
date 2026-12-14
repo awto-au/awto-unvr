@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from _box import MAC_10G  # noqa: E402
-from _net import WOOMERA_DATA_IP  # noqa: E402
+from _net import WOOMERA_DATA_IP, detect_server_ip  # noqa: E402
 from _repo import make_log  # noqa: E402
 
 log = make_log("stock-boot-initrd")
@@ -39,7 +39,6 @@ LINK_WAIT_S = 20
 LOG_PORT = 9999
 # Timing-channel delays (s) added before the reboot when the stock kernel sees a block device / an ethN / carrier.
 D_DISK, D_NIC, D_LINK = 25, 50, 100
-HOST_NIC = "enp7s0f0"  # dev host NIC on the box subnet
 
 INIT = r"""#!/bin/sh
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin
@@ -124,13 +123,7 @@ reboot -f
 
 
 def host_ip() -> str:
-    out = subprocess.run(
-        ["ip", "-4", "-o", "addr", "show", HOST_NIC],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return out.split()[3].split("/")[0]
+    return detect_server_ip()
 
 
 def init_script() -> str:

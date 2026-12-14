@@ -1481,6 +1481,16 @@ def cmd_stock_boot_initrd(extra: list[str]) -> int:
 
 
 @command(
+    "stock 4.19 kernel benchmark from RAM (no root disk): build the initrd, stage the stock4 profile "
+    "(scripts/stock-ram-bench.py, #422)",
+    args="build|stage",
+    kind="action",
+)
+def cmd_stock_ram_bench(extra: list[str]) -> int:
+    return _run_script("scripts/stock-ram-bench.py", extra)
+
+
+@command(
     "catch awto-nas# on the next power cycle and boot /boot/awto/<dir> from the USB SSD (scripts/uboot-boot-dir.py, #414)",
     args="DIR [--cpu MHZ] [--wait S]",
     kind="action",
