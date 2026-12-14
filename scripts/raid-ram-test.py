@@ -63,7 +63,12 @@ def main() -> int:
     ap.add_argument("--secs", type=int, default=20)
     a = ap.parse_args()
     ip = _box.require()
-    out = ssh(ip, "bash -s", timeout=240, stdin=(REMOTE % {"mode": a.mode, "secs": a.secs}).encode())
+    out = ssh(
+        ip,
+        "bash -s",
+        timeout=240,
+        stdin=(REMOTE % {"mode": a.mode, "secs": a.secs}).encode(),
+    )
     log(out)
     return 0
 

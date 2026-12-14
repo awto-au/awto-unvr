@@ -4,6 +4,7 @@
 usage: ctlr-test.py VARIANT CPU_MHZ [IDLE=wfisettle]    VARIANT = A|B|C|<uImage path>. Log: tmp/logs/ctlr-test.log
 Verdict: 'login'/'Kernel panic'/'Oops'/hang, from the console log after Starting kernel.
 """
+
 import subprocess
 import sys
 import time
@@ -21,7 +22,13 @@ RUN_S = 75  # U-Boot ~25 s + kernel boot to login ~25 s + margin; a crash shows 
 
 
 def dev(*a, **k):
-    return subprocess.run([sys.executable, str(REPO / "dev.py"), *a], check=False, capture_output=True, text=True, **k)
+    return subprocess.run(
+        [sys.executable, str(REPO / "dev.py"), *a],
+        check=False,
+        capture_output=True,
+        text=True,
+        **k,
+    )
 
 
 def main() -> int:
@@ -32,7 +39,7 @@ def main() -> int:
         if dev("ssh", "--", "true").returncode == 0:
             break
         time.sleep(4)
-    r = dev(
+    dev(
         "boot-next", "stage", "unifi", "--uimage", str(img), "--dtb", "tmp/bc/unvr.dtb",
         "--initrd", "tmp/bc/initrd", "--bootargs", ARGS.format(idle=idle),
     )  # fmt: skip
@@ -49,7 +56,9 @@ def main() -> int:
             break
     i = txt.find("Starting kernel")
     body = txt[i:] if i >= 0 else txt
-    verdict = "LOGIN" if "login:" in body else "OOPS" if "Oops" in body else "HANG/RESET"
+    verdict = (
+        "LOGIN" if "login:" in body else "OOPS" if "Oops" in body else "HANG/RESET"
+    )
     (REPO / "tmp/logs/ctlr-test.log").write_text(body)
     last = [ln for ln in body.splitlines() if "] [" in ln][-1:] or [""]
     print(f"{v} {mhz} MHz idle={idle}: {verdict}; last: {last[0][:120]}")

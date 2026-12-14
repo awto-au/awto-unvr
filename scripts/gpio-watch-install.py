@@ -43,11 +43,18 @@ def main() -> int:
     ip = _box.require()
     if a.op == "install":
         ssh(ip, "mkdir -p /opt/awto /var/log/awto")
-        ssh(ip, "cat > /opt/awto/gpio-top.py", stdin=(HERE / "gpio-top.py").read_bytes())
-        ssh(ip, "cat > /etc/systemd/system/awto-gpio-watch.service", stdin=UNIT.encode())
+        ssh(
+            ip, "cat > /opt/awto/gpio-top.py", stdin=(HERE / "gpio-top.py").read_bytes()
+        )
+        ssh(
+            ip, "cat > /etc/systemd/system/awto-gpio-watch.service", stdin=UNIT.encode()
+        )
         ssh(ip, "systemctl daemon-reload && systemctl enable --now awto-gpio-watch")
     elif a.op == "remove":
-        ssh(ip, "systemctl disable --now awto-gpio-watch; rm -f /etc/systemd/system/awto-gpio-watch.service")
+        ssh(
+            ip,
+            "systemctl disable --now awto-gpio-watch; rm -f /etc/systemd/system/awto-gpio-watch.service",
+        )
     elif a.op == "tail":
         log(ssh(ip, f"tail -n {a.n} /var/log/awto/gpio-top-changes.log"))
         return 0

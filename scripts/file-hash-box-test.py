@@ -10,7 +10,6 @@
 Scratch lives in /srv/mirror/.awto-test-396 (a subvolume, deleted at the end). Log: /var/tmp/file-hash-box-test.log
 """
 
-import json
 import os
 import subprocess
 import sys

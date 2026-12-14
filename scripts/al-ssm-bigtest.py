@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _kbuild import CC_ARG, ENV
 
-from _box import require, ssh_argv
+from _box import SSH_OPTS_BATCH, require, ssh_argv
 from _repo import NPROC, REPO, TMP, kernel_build_out, make_log
 
 log = make_log("al-ssm-bigtest")
@@ -81,12 +81,7 @@ def main() -> int:
     r = sh(
         [
             "scp",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=no",
-            "-o",
-            "UserKnownHostsFile=/dev/null",
+            *SSH_OPTS_BATCH,
             str(ko),
             dest,
         ],

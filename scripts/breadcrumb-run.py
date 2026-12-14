@@ -4,6 +4,7 @@
 usage: breadcrumb-run.py CPU_MHZ [L2 D,T]   Log: tmp/logs/breadcrumb-run.log
 Wait 30 s: kernel death shows within ~1 s of Starting kernel; SP805 guard resets after ~5 s.
 """
+
 import subprocess
 import sys
 import time
@@ -16,7 +17,12 @@ WAIT_S = 30  # U-Boot to Starting kernel ~25 s, plus kernel output
 
 
 def dev(*a):
-    return subprocess.run([sys.executable, str(REPO / "dev.py"), *a], check=False, capture_output=True, text=True)
+    return subprocess.run(
+        [sys.executable, str(REPO / "dev.py"), *a],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
 
 
 def main() -> int:

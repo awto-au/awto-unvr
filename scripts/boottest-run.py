@@ -4,6 +4,7 @@
 usage: boottest-run.py [CPU_MHZ] [L2 D,T]   (box must be up in Linux)
 One-shot: cpu_mhz_once/l2_lat_once + bootonce=unifi, then reboot. Log: tmp/logs/boottest-run.log
 """
+
 import subprocess
 import sys
 import time
@@ -16,7 +17,12 @@ WAIT_S = 70  # boot ~25 s + payload ~25 s + margin
 
 
 def dev(*a):
-    return subprocess.run([sys.executable, str(REPO / "dev.py"), *a], check=False, capture_output=True, text=True)
+    return subprocess.run(
+        [sys.executable, str(REPO / "dev.py"), *a],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
 
 
 def main() -> int:

@@ -551,7 +551,11 @@ def main() -> int:
     log_dir = Path(os.environ.get("GPIO_TOP_LOG_DIR", default_dir))
     log_dir.mkdir(parents=True, exist_ok=True)
     # service mode: one appended file across restarts/boots
-    stamp = "" if os.environ.get("GPIO_TOP_LOG_DIR") else f"-{time.strftime('%Y%m%d-%H%M%S')}"
+    stamp = (
+        ""
+        if os.environ.get("GPIO_TOP_LOG_DIR")
+        else f"-{time.strftime('%Y%m%d-%H%M%S')}"
+    )
     log_path = log_dir / f"gpio-top-changes{stamp}.log"
     print(f"logging GPIO changes to {log_path}")
     with open(log_path, "a") as log_f:

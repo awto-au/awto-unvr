@@ -23,17 +23,19 @@ sys.path.insert(0, str(HERE))
 from _bootsel import ssh  # noqa: E402
 
 import _box  # noqa: E402
+from _net import WOOMERA_DATA_IP as TEN_G_IP  # noqa: E402
 from _repo import make_log  # noqa: E402
 
 log = make_log("eth-rx-ab")
-TEN_G_IP = "192.168.25.41"  # ip-registry woomera 10G, awto-dan network/ip-registry.toml
 
 
 def counters(ip: str) -> dict[str, int]:
     out = ssh(ip, "ethtool -S enp0s2")
     return {
         m[1]: int(m[2])
-        for m in re.finditer(r"(queue_\d_rx_(?:dropped|empty_ring|refill_fail)):\s+(\d+)", out)
+        for m in re.finditer(
+            r"(queue_\d_rx_(?:dropped|empty_ring|refill_fail)):\s+(\d+)", out
+        )
     }
 
 
@@ -49,8 +51,23 @@ def main() -> int:
     rates = []
     for i in range(a.runs):
         r = subprocess.run(
-            ["iperf3", "-c", TEN_G_IP, "-p", "5701", "-t", str(a.secs), "-P", "4", "-f", "m"],
-            capture_output=True, text=True, timeout=a.secs + 30, check=False,
+            [
+                "iperf3",
+                "-c",
+                TEN_G_IP,
+                "-p",
+                "5701",
+                "-t",
+                str(a.secs),
+                "-P",
+                "4",
+                "-f",
+                "m",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=a.secs + 30,
+            check=False,
         )
         m = re.findall(r"\[SUM\].*?([\d.]+) Mbits/sec\s+receiver", r.stdout)
         rates.append(float(m[-1]) / 1000 if m else float("nan"))
