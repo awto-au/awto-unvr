@@ -306,6 +306,9 @@ def configure():
             # (not 64K), so with 64K-only erase the kernel force-read-onlys them.
             "--enable",
             "MTD_SPI_NOR_USE_4K_SECTORS",
+            # /dev/mtdblockN: UniFi's ubnt-tools reads the EEPROM through it (#383).
+            "--enable",
+            "MTD_BLOCK",
             # RAID5/6 + the async_tx offload path. This is a NAS: MD_RAID456
             # was not built at all, so parity RAID was unavailable AND al_dma's
             # DMA_XOR/DMA_PQ had no consumer. RAID6_PQ_BENCHMARK so the kernel

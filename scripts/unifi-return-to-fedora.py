@@ -113,7 +113,7 @@ def run() -> int:
 NET_FILE = "etc/systemd/network/10-awto-10g.network"
 MODLOAD_FILE = "etc/modules-load.d/awto-mtd.conf"
 # ofpart is not a dependency of spi_nor: without it loaded first the partitions are never created.
-MODLOAD = "mtd\nofpart\nspi_nor\n"
+MODLOAD = "mtd\nofpart\nspi_nor\nmtdblock\n"  # mtdblock: ubnt-tools reads the EEPROM via /dev/mtdblockN
 
 
 def put(path: str, text: str, mode: int = 0o644) -> bool:
