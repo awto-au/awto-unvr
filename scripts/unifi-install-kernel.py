@@ -88,6 +88,12 @@ def main() -> int:
                 ip,
                 f"sed -i -E 's/^DIAG_DELAY_S = [0-9]+/DIAG_DELAY_S = {a.diag_delay}/' {sbin}",
             )
+            unit = f"{MNT}/etc/systemd/system/awto-return-to-fedora.service"
+            # unit start timeout must outlast the diag delay plus the SSD wait
+            ssh(
+                ip,
+                f"sed -i -E 's/^TimeoutStartSec=[0-9]+/TimeoutStartSec={a.diag_delay + 90}/' {unit}",
+            )
         log(f"{a.variant}: {uimage.name} {dtb.name} modules {ver} on the stick")
         log(
             re.sub(
