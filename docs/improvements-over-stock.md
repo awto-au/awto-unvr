@@ -27,6 +27,21 @@ Stock numbers: same iperf3 / fio tests on the stock 4.19 kernel on this unit, in
 
 9 groups confirmed in vendor source with file:line (#381 comment of 2026-11-24); about 85 further bugs were ours from the port and are not counted.
 
+## Headline: stock network defects
+Detail rows: [Network](#network-10g-sfp-and-1g). Numbers live in the linked issues, not here.
+| Defect in stock | Symptom on stock | Fixed in |
+|---|---|---|
+| Optic TX equalisation `c_plus_1`=2, table never calibrated for optics | 10G collapses to 34-594 Mbit/s with retransmits | #121, #199, #200 |
+| Board config declares a DAC, SR optic fitted; optic hardcoded, SFP EEPROM not read | wrong link parameters for the fitted module | #127, #128, #133, #237, #407 |
+| RX poll completes without `napi_complete` (4.1.37) | RX queue stalls under memory pressure until ifdown/ifup | #305 |
+| UDMA stop does not flush RX before waiting for idle | teardown fails -110, poisons next init | #343 |
+| Hardware drop/error counters never collected (`al_udma_stats_get()` empty stub) | no visibility into drops | #212, #235 |
+| TX queue = `smp_processor_id()` | queue follows the CPU, not the flow | docs/network-throughput-testing.md |
+| Interrupt moderation off (`rx-usecs 0`) | one IRQ per packet; ~98k IRQ/s at 10G receive (our run, moderation off, 2026-11-28) | #386 |
+| 1G TSO size uncapped | bidirectional 1G TCP collapses one leg on ours; stock NM | #413 |
+
+Unconfirmed: the stock capture (2026-08-16) shows the 1G port up at 100 Mb/s. Cause not established (autoneg, PHY or cable); stock throughput NM (#381, #422).
+
 ## Detail
 
 Every deliberate difference from stock, one row each: what, why, evidence, effect.
